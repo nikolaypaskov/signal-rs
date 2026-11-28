@@ -13,7 +13,7 @@ jobs:
   build:
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [rust-linux-checks, macos-latest]
     runs-on: ${{ matrix.os }}
 
     steps:
