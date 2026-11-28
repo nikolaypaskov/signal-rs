@@ -28,7 +28,7 @@ jobs:
 
       - name: Install dependencies (Ubuntu)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y cmake protobuf-compiler
+        run: sudo apt-get update && sudo apt-get install -y cmake protobuf-compiler lld
 
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'
@@ -36,9 +36,14 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Resolve dependencies for the supported Linux toolchain
+      - name: Configure Cargo for the Linux runner
         if: runner.os == 'Linux'
-        run: echo 'CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback' >> "$GITHUB_ENV"
+        run: |
+          {
+            echo 'CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback'
+            echo 'CARGO_BUILD_JOBS=1'
+            echo 'RUSTFLAGS=-C link-arg=-fuse-ld=lld'
+          } >> "$GITHUB_ENV"
 
       - name: Build
         run: cargo build
