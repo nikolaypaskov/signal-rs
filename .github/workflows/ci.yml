@@ -12,6 +12,7 @@ env:
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
         os: [rust-linux-checks, macos-latest]
     runs-on: ${{ matrix.os }}
