@@ -36,6 +36,10 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - name: Resolve dependencies for the supported Linux toolchain
+        if: runner.os == 'Linux'
+        run: echo 'CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback' >> "$GITHUB_ENV"
+
       - name: Build
         run: cargo build
 
