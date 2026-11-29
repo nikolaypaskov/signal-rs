@@ -8,6 +8,10 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # Cargo.lock is not committed, so every job resolves afresh. Pick the newest
+  # dependency versions that still support the workspace rust-version (1.88),
+  # on every OS, instead of failing on crates that need a newer rustc.
+  CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
 
 jobs:
   build:
@@ -40,7 +44,6 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           {
-            echo 'CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback'
             echo 'CARGO_BUILD_JOBS=1'
             echo 'RUSTFLAGS=-C link-arg=-fuse-ld=lld'
           } >> "$GITHUB_ENV"
