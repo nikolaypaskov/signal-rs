@@ -154,12 +154,24 @@ impl App {
             Some(db) => db,
             None => return,
         };
+        let Some(conversations) = Self::conversations_from_store(db) else {
+            return;
+        };
 
+        self.state.unread_total = conversations.iter().map(|c| c.unread_count).sum();
+        self.state.conversations = conversations;
+    }
+
+    /// Build the sidebar's conversation list from the store, or `None` if
+    /// the threads cannot be listed.
+    fn conversations_from_store(
+        db: &signal_rs_store::Database,
+    ) -> Option<Vec<ConversationSummary>> {
         let threads = match db.list_active_threads() {
             Ok(t) => t,
             Err(e) => {
                 tracing::error!(%e, "failed to list threads");
-                return;
+                return None;
             }
         };
 
@@ -204,8 +216,8 @@ impl App {
 
             conversations.push(ConversationSummary {
                 id: thread.id.to_string(),
-                name,
-                last_message,
+                name: signal_rs_manager::text::sanitize_line(&name),
+                last_message: signal_rs_manager::text::sanitize_line(&last_message),
                 last_timestamp,
                 last_timestamp_millis: thread.last_message_timestamp,
                 unread_count: thread.unread_count as usize,
@@ -223,9 +235,7 @@ impl App {
                 .cmp(&a.is_pinned)
                 .then_with(|| b.last_timestamp.cmp(&a.last_timestamp))
         });
-
-        self.state.unread_total = conversations.iter().map(|c| c.unread_count).sum();
-        self.state.conversations = conversations;
+        Some(conversations)
     }
 
     /// Try to decrypt the group title from the cached `group_data` protobuf.
@@ -301,7 +311,7 @@ impl App {
         // For now, view_once is indicated by expires_in == -1.
         let view_once = m.expires_in == Some(-1);
 
-        ChatMessage {
+        let mut message = ChatMessage {
             id: m.id.to_string(),
             sender,
             body: m.body.clone().unwrap_or_default(),
@@ -315,7 +325,9 @@ impl App {
             reply_sender,
             reactions,
             view_once,
-        }
+        };
+        message.sanitize();
+        message
     }
 
     /// Load messages for a specific thread into the active chat.
@@ -509,7 +521,11 @@ impl App {
     /// Handle a background application event.
     fn handle_app_event(&mut self, event: AppEvent) {
         match event {
-            AppEvent::IncomingMessage { thread_id, message } => {
+            AppEvent::IncomingMessage {
+                thread_id,
+                mut message,
+            } => {
+                message.sanitize();
                 // System bell notification for incoming messages.
                 if self.state.settings.notifications_enabled {
                     print!("\x07");
@@ -554,6 +570,7 @@ impl App {
                 sender,
                 is_typing,
             } => {
+                let sender = signal_rs_manager::text::sanitize_line(&sender);
                 if is_typing {
                     self.state.typing_indicators.insert(sender, Instant::now());
                 } else {
@@ -1205,7 +1222,10 @@ impl App {
                                 "You".to_string()
                             };
 
-                            let body = msg.body.clone().unwrap_or_default();
+                            let sender = signal_rs_manager::text::sanitize_line(&sender);
+                            let body = signal_rs_manager::text::sanitize_line(
+                                msg.body.as_deref().unwrap_or_default(),
+                            );
                             let preview = signal_rs_manager::text::ellipsize(&body, 60);
 
                             results.push(SearchResult::Message {
@@ -1324,5 +1344,90 @@ fn format_timestamp(ts_millis: i64) -> String {
         let month_idx = (day_in_year / 30).min(11);
         let day = (day_in_year % 30) + 1;
         format!("{} {day}", month_names[month_idx])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use signal_rs_store::Database;
+    use signal_rs_store::models::message::MessageType;
+
+    use super::*;
+
+    const OSC52: &str = "\x1b]52;c;cHduZWQ=\x07";
+
+    fn assert_clean(what: &str, text: &str) {
+        assert!(
+            !text.contains(char::is_control),
+            "{what} kept a control character: {text:?}"
+        );
+    }
+
+    /// A contact whose profile name and message carry escape sequences.
+    fn hostile_store() -> (Database, signal_rs_store::models::message::Message) {
+        let db = Database::open_in_memory().unwrap();
+        let sender = db
+            .get_or_create_recipient(&uuid::Uuid::from_u128(9).to_string())
+            .unwrap();
+        let given = format!("Mallory{OSC52}");
+        db.update_recipient_profile(sender.id, Some(&given), Some("\x1b[2J"), None, None, None)
+            .unwrap();
+        let thread = db.get_or_create_thread_for_recipient(sender.id).unwrap();
+        let attachments = serde_json::json!([
+            {"fileName": format!("cat{OSC52}.jpg"), "contentType": "image/jpeg\x1b[31m"}
+        ])
+        .to_string();
+        let body = format!("line one\nline two{OSC52}");
+        let id = db
+            .insert_message(
+                thread.id,
+                Some(sender.id),
+                1_000,
+                None,
+                Some(&body),
+                MessageType::Normal,
+                None,
+                None,
+                Some(&attachments),
+            )
+            .unwrap();
+        db.update_thread_on_message(thread.id, 1_000, true).unwrap();
+        let message = db.get_message_by_id(id).unwrap().unwrap();
+        (db, message)
+    }
+
+    #[test]
+    fn messages_from_the_store_are_sanitized() {
+        let (db, message) = hostile_store();
+        let chat = App::message_to_chat_message(&db, &message);
+        assert_eq!(chat.body, "line one line two]52;c;cHduZWQ=");
+        assert_clean("sender", &chat.sender);
+        assert!(chat.sender.starts_with("Mallory"));
+        assert_eq!(chat.attachments.len(), 1);
+        assert_clean("file name", &chat.attachments[0].file_name);
+        assert_clean("content type", &chat.attachments[0].content_type);
+    }
+
+    #[test]
+    fn conversations_from_the_store_are_sanitized() {
+        let (db, _) = hostile_store();
+        let conversations = App::conversations_from_store(&db).unwrap();
+        assert_eq!(conversations.len(), 1);
+        assert_clean("name", &conversations[0].name);
+        assert!(conversations[0].name.starts_with("Mallory"));
+        assert_eq!(
+            conversations[0].last_message,
+            "line one line two]52;c;cHduZWQ="
+        );
+    }
+
+    #[test]
+    fn notifications_are_sanitized() {
+        let mut state = AppState::new();
+        state.show_notification(
+            format!("New message from Mallory{OSC52}"),
+            crate::state::app_state::NotificationLevel::Info,
+        );
+        assert_clean("notification", &state.notification.unwrap().message);
     }
 }
