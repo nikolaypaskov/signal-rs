@@ -184,8 +184,7 @@ Lrsybb0z5gg8w7ZblEuB9zOW9M3l60DXuJO6l7g+deV6P96rv2unHS8UlvWiVWDy
 fn make_tls_connector() -> tokio_tungstenite::Connector {
     use std::sync::Arc;
 
-    // Ensure a crypto provider is installed (ring).
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    super::tls::install_crypto_provider();
 
     let mut roots = rustls::RootCertStore::empty();
 

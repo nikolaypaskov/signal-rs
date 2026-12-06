@@ -53,8 +53,7 @@ pub struct HttpClient {
 impl HttpClient {
     /// Create a new HTTP client for the given config and credentials.
     pub fn new(config: ServiceConfig, credentials: Option<ServiceCredentials>) -> Result<Self> {
-        // Ensure a crypto provider is installed (ring).
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        super::tls::install_crypto_provider();
 
         let tls_config = rustls::ClientConfig::builder()
             .with_root_certificates(build_root_cert_store())
@@ -637,5 +636,15 @@ impl HttpClient {
             500..=599 => Err(ServiceError::ServerError(truncated.to_string())),
             code => Err(ServiceError::Http(code, truncated.to_string())),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_builds_a_tls_client() {
+        assert!(HttpClient::new(ServiceConfig::production(), None).is_ok());
     }
 }
