@@ -121,11 +121,28 @@ fn days_to_ymd(days: u64) -> (u64, u64, u64) {
     (y, m, d)
 }
 
-/// Truncate a string to a maximum length, adding "..." if truncated.
+/// Truncate a string to at most `max` characters, adding "..." if truncated.
 fn truncate(s: &str, max: usize) -> String {
-    if s.len() > max {
-        format!("{}...", &s[..max])
+    if s.chars().count() > max {
+        let short: String = s.chars().take(max).collect();
+        format!("{short}...")
     } else {
         s.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::truncate;
+
+    #[test]
+    fn truncate_cuts_quotes_between_characters() {
+        // The quote preview keeps 60 characters; put a multi-byte
+        // character across byte 60.
+        let cyrillic = format!("{}{}", "a".repeat(59), "Ж".repeat(10));
+        assert_eq!(truncate(&cyrillic, 60), format!("{}Ж...", "a".repeat(59)));
+        let emoji = format!("{}{}", "a".repeat(58), "🙂".repeat(10));
+        assert_eq!(truncate(&emoji, 60), format!("{}🙂🙂...", "a".repeat(58)));
+        assert_eq!(truncate("Привет", 60), "Привет");
     }
 }

@@ -658,7 +658,7 @@ impl HttpClient {
             return Ok(());
         }
         // Truncate body to avoid leaking tokens or large payloads into logs/errors.
-        let truncated: &str = if body.len() > 512 { &body[..512] } else { body };
+        let truncated = log_excerpt(body);
         tracing::debug!(status = status.as_u16(), body = %truncated, "HTTP error response");
         match status.as_u16() {
             401 | 403 => {
@@ -687,9 +687,45 @@ impl HttpClient {
     }
 }
 
+/// At most the first 512 bytes of `body`, cut at a character boundary.
+///
+/// The body comes from the server; slicing it at a fixed byte offset would
+/// panic inside a multi-byte character.
+fn log_excerpt(body: &str) -> &str {
+    const MAX: usize = 512;
+    if body.len() <= MAX {
+        return body;
+    }
+    // A character boundary is at most three bytes back.
+    let end = (0..=MAX)
+        .rev()
+        .find(|&i| body.is_char_boundary(i))
+        .unwrap_or(0);
+    &body[..end]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn error_bodies_are_cut_at_a_character_boundary() {
+        // After 511 ASCII bytes, byte 512 is inside the next character.
+        let ascii = "a".repeat(511);
+        for text in ["Ж", "🙂"] {
+            let body = format!("{ascii}{}", text.repeat(300));
+            assert_eq!(log_excerpt(&body), ascii);
+            // An error status with that body is an error, not a panic.
+            let error = HttpClient::check_status(reqwest::StatusCode::INTERNAL_SERVER_ERROR, &body)
+                .unwrap_err();
+            assert!(matches!(error, ServiceError::ServerError(ref b) if *b == ascii));
+        }
+        // Cyrillic throughout: two bytes each, so 512 is a boundary and 513 is not.
+        let cyrillic = "Привет".repeat(100);
+        assert_eq!(log_excerpt(&cyrillic).len(), 512);
+        assert_eq!(log_excerpt(&format!("a{cyrillic}")).len(), 511);
+        assert_eq!(log_excerpt("short"), "short");
+    }
 
     #[test]
     fn new_builds_a_tls_client() {

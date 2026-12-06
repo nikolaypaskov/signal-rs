@@ -120,32 +120,61 @@ fn days_to_ymd(days: u64) -> (u64, u64, u64) {
     (y, m, d)
 }
 
-/// Make a snippet around the first match of `query` in `text`, padded to `max_len`.
+/// Make a snippet around the first match of `query` in `text`: the match
+/// and up to `max_len / 2` characters either side of it.
 fn make_snippet(text: &str, query: &str, max_len: usize) -> String {
-    let lower_text = text.to_lowercase();
-    let lower_query = query.to_lowercase();
-
-    if let Some(pos) = lower_text.find(&lower_query) {
-        let start = pos.saturating_sub(max_len / 2);
-        let end = (pos + query.len() + max_len / 2).min(text.len());
-
-        let mut snippet = String::new();
-        if start > 0 {
-            snippet.push_str("...");
-        }
-        snippet.push_str(&text[start..end]);
-        if end < text.len() {
-            snippet.push_str("...");
-        }
-        snippet
-    } else {
+    let Some((match_start, match_end)) = find_ignoring_case(text, query) else {
         // Shouldn't happen since we searched, but truncate anyway
-        if text.len() > max_len {
-            format!("{}...", &text[..max_len])
-        } else {
-            text.to_string()
-        }
+        return signal_rs_manager::text::ellipsize(text, max_len);
+    };
+
+    let half = max_len / 2;
+    // Byte offsets, always at character boundaries.
+    let start = text[..match_start]
+        .char_indices()
+        .rev()
+        .take(half)
+        .last()
+        .map_or(match_start, |(i, _)| i);
+    let end = text[match_end..]
+        .char_indices()
+        .nth(half)
+        .map_or(text.len(), |(i, _)| match_end + i);
+
+    let mut snippet = String::new();
+    if start > 0 {
+        snippet.push_str("...");
     }
+    snippet.push_str(&text[start..end]);
+    if end < text.len() {
+        snippet.push_str("...");
+    }
+    snippet
+}
+
+/// The byte range of the first case-insensitive match of `query` in `text`.
+///
+/// Searches the original text rather than a lowercased copy: lowercasing can
+/// change a character's length in bytes, so an offset found in the copy need
+/// not be valid in the original.
+fn find_ignoring_case(text: &str, query: &str) -> Option<(usize, usize)> {
+    let query = query.to_lowercase();
+    if query.is_empty() {
+        return None;
+    }
+    text.char_indices().find_map(|(start, _)| {
+        let mut lowered = String::new();
+        for (offset, c) in text[start..].char_indices() {
+            lowered.extend(c.to_lowercase());
+            if !query.starts_with(&lowered) {
+                return None;
+            }
+            if lowered.len() == query.len() {
+                return Some((start, start + offset + c.len_utf8()));
+            }
+        }
+        None
+    })
 }
 
 /// Get a display string for a thread (e.g. contact name or group).
@@ -161,4 +190,36 @@ fn get_thread_info(db: &signal_rs_store::Database, thread_id: i64) -> String {
         }
     }
     format!("thread #{thread_id}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snippets_cut_between_characters() {
+        // Matches in Cyrillic and emoji text, with the snippet's edges
+        // falling where a byte offset would land inside a character.
+        let cyrillic = format!("{}дата{}", "Ж".repeat(40), "Ш".repeat(40));
+        assert_eq!(make_snippet(&cyrillic, "ДАТА", 6), "...ЖЖЖдатаШШШ...");
+        let emoji = format!("{}match{}", "🙂".repeat(40), "🎉".repeat(40));
+        assert_eq!(make_snippet(&emoji, "match", 4), "...🙂🙂match🎉🎉...");
+        // Near the start and end there is nothing to elide.
+        assert_eq!(make_snippet("Жdata🙂", "data", 10), "Жdata🙂");
+    }
+
+    #[test]
+    fn snippets_survive_lowercasing_that_changes_length() {
+        // "İ" is two bytes and lowercases to three, so offsets in the
+        // lowercased text are past the ones in the original.
+        let text = format!("{}needle{}", "İ".repeat(30), "x".repeat(30));
+        assert_eq!(make_snippet(&text, "needle", 4), "...İİneedlexx...");
+        assert_eq!(find_ignoring_case("aİb", "İB"), Some((1, 4)));
+    }
+
+    #[test]
+    fn snippet_without_a_match_is_truncated_by_characters() {
+        assert_eq!(make_snippet(&"Ж".repeat(20), "zz", 8), "ЖЖЖЖЖ...");
+        assert_eq!(make_snippet("", "", 8), "");
+    }
 }

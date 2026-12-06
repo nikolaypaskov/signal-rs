@@ -526,12 +526,8 @@ fn read_session_summary(path: &std::path::Path) -> String {
             } else {
                 continue;
             };
-            // Truncate to ~80 chars
-            let trimmed = text.trim();
-            if trimmed.len() > 80 {
-                return format!("{}...", &trimmed[..77]);
-            }
-            return trimmed.to_string();
+            // Truncate to 80 characters
+            return signal_rs_manager::text::ellipsize(text.trim(), 80);
         }
     }
 
@@ -604,7 +600,8 @@ fn shell_escape(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
-/// Split a message into chunks on newline boundaries.
+/// Split a message into chunks of at most `max_len` bytes, on newline
+/// boundaries where possible and always on character boundaries.
 fn chunk_message(text: &str, max_len: usize) -> Vec<String> {
     if text.len() <= max_len {
         return vec![text.to_string()];
@@ -628,8 +625,17 @@ fn chunk_message(text: &str, max_len: usize) -> Vec<String> {
             }
             let mut remaining = line;
             while remaining.len() > max_len {
-                chunks.push(remaining[..max_len].to_string());
-                remaining = &remaining[max_len..];
+                let mut cut = signal_rs_manager::text::floor_char_boundary(remaining, max_len);
+                if cut == 0 {
+                    // max_len is smaller than the first character: take it whole.
+                    cut = remaining
+                        .chars()
+                        .next()
+                        .map_or(remaining.len(), char::len_utf8);
+                }
+                let (chunk, rest) = remaining.split_at(cut);
+                chunks.push(chunk.to_string());
+                remaining = rest;
             }
             if !remaining.is_empty() {
                 current.push_str(remaining);
@@ -794,4 +800,58 @@ fn find_default_db(dir: &std::path::Path) -> Result<PathBuf> {
         "no account database found in {}. Register or link first.",
         dir.display()
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_lines_are_split_between_characters() {
+        for (line, max_len) in [
+            ("Привет мир ".repeat(50), 101),
+            ("🙂🎉".repeat(50), 30),
+            (format!("a{}", "🙂".repeat(50)), 8),
+        ] {
+            let text = format!("hi\n{line}");
+            let chunks = chunk_message(&text, max_len);
+            assert!(chunks.len() > 2);
+            assert_eq!(chunks[0], "hi");
+            assert!(chunks.iter().all(|c| c.len() <= max_len), "{chunks:?}");
+            // Nothing is lost: the line comes back whole.
+            assert_eq!(chunks[1..].concat(), line);
+        }
+    }
+
+    #[test]
+    fn a_limit_smaller_than_a_character_still_makes_progress() {
+        let chunks = chunk_message("🙂🙂🙂", 2);
+        assert_eq!(chunks, ["🙂", "🙂", "🙂"]);
+    }
+
+    #[test]
+    fn session_summaries_are_cut_between_characters() {
+        let dir =
+            std::env::temp_dir().join(format!("signal-rs-bridge-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, text, expected) in [
+            (
+                "cyrillic",
+                "Ж".repeat(100),
+                format!("{}...", "Ж".repeat(77)),
+            ),
+            (
+                "emoji",
+                format!("a{}", "🙂".repeat(100)),
+                format!("a{}...", "🙂".repeat(76)),
+            ),
+            ("short", "Привет 🙂".to_string(), "Привет 🙂".to_string()),
+        ] {
+            let path = dir.join(format!("{name}.jsonl"));
+            let line = serde_json::json!({"type": "human", "message": {"content": text}});
+            std::fs::write(&path, format!("{line}\n")).unwrap();
+            assert_eq!(read_session_summary(&path), expected, "{name}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
