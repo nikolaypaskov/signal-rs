@@ -328,6 +328,31 @@ pub struct ChatMessage {
     pub view_once: bool,
 }
 
+impl ChatMessage {
+    /// Make every string that came from another person or the server safe
+    /// to show on one line of the terminal (see `text::sanitize_line`).
+    pub fn sanitize(&mut self) {
+        use signal_rs_manager::text::sanitize_line;
+
+        self.sender = sanitize_line(&self.sender);
+        self.body = sanitize_line(&self.body);
+        for text in [&mut self.reply_preview, &mut self.reply_sender]
+            .into_iter()
+            .flatten()
+        {
+            *text = sanitize_line(text);
+        }
+        for attachment in &mut self.attachments {
+            attachment.file_name = sanitize_line(&attachment.file_name);
+            attachment.content_type = sanitize_line(&attachment.content_type);
+        }
+        self.reactions = std::mem::take(&mut self.reactions)
+            .into_iter()
+            .map(|(emoji, count)| (sanitize_line(&emoji), count))
+            .collect();
+    }
+}
+
 /// Information about a message attachment.
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
@@ -638,9 +663,11 @@ impl AppState {
     // -- Notification management --
 
     /// Show a notification toast.
+    ///
+    /// Notifications can quote names and messages, so the text is sanitized.
     pub fn show_notification(&mut self, message: String, level: NotificationLevel) {
         self.notification = Some(Notification {
-            message,
+            message: signal_rs_manager::text::sanitize_line(&message),
             level,
             expires_at: Instant::now() + std::time::Duration::from_secs(3),
         });
