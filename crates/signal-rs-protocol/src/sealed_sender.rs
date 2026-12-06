@@ -13,7 +13,7 @@ use sha2::Sha256;
 use x25519_dalek::{PublicKey, StaticSecret};
 
 use crate::error::ProtocolError;
-use crate::identity::{IdentityKey, IdentityKeyPair};
+use crate::identity::IdentityKeyPair;
 use crate::types::DeviceId;
 
 use signal_rs_protos::sealed_sender_proto;
@@ -24,18 +24,6 @@ type Aes256Ctr = ctr::Ctr32BE<aes::Aes256>;
 // ---------------------------------------------------------------------------
 // Public types (kept from original)
 // ---------------------------------------------------------------------------
-
-/// A sender certificate used for sealed-sender (unidentified) message delivery.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SenderCertificate {
-    pub signer: IdentityKey,
-    pub key: Vec<u8>,
-    pub sender_uuid: String,
-    pub sender_e164: Option<String>,
-    pub sender_device_id: DeviceId,
-    pub expiration: u64,
-    pub serialized: Vec<u8>,
-}
 
 /// Controls how unidentified (sealed-sender) delivery is used for a contact.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -62,40 +50,6 @@ pub struct UnsealedMessage {
     pub sender_identity_key: Vec<u8>,
     /// The raw sender certificate bytes.
     pub sender_certificate_bytes: Vec<u8>,
-}
-
-// ---------------------------------------------------------------------------
-// Validation helpers (kept from original)
-// ---------------------------------------------------------------------------
-
-/// Validate a sender certificate's expiration against the current timestamp.
-pub fn validate_certificate_expiry(
-    certificate: &SenderCertificate,
-    now_millis: u64,
-) -> Result<(), ProtocolError> {
-    if certificate.expiration < now_millis {
-        return Err(ProtocolError::InvalidMessage(format!(
-            "sender certificate expired: certificate expiry {} < current time {}",
-            certificate.expiration, now_millis,
-        )));
-    }
-    Ok(())
-}
-
-/// Validate that the sender UUID in the certificate matches the sender in the envelope.
-pub fn validate_certificate_sender(
-    certificate: &SenderCertificate,
-    sender_uuid: &uuid::Uuid,
-) -> Result<(), ProtocolError> {
-    let cert_uuid = uuid::Uuid::parse_str(&certificate.sender_uuid).map_err(|e| {
-        ProtocolError::InvalidMessage(format!("invalid UUID in sender certificate: {e}"))
-    })?;
-    if cert_uuid != *sender_uuid {
-        return Err(ProtocolError::InvalidMessage(format!(
-            "sender UUID mismatch: certificate has {cert_uuid}, envelope has {sender_uuid}"
-        )));
-    }
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -352,11 +306,22 @@ pub fn seal(
 /// Decrypts the double-ECDH outer layer to extract the sender's identity,
 /// the inner message type, and the inner ciphertext (which still requires
 /// session-level decryption).
+///
+/// The sender certificate must chain to one of `trust_roots` (serialized
+/// 33-byte public keys) and be valid at `validation_time_millis`; with no
+/// trust roots, every message is rejected.
 pub fn unseal(
     data: &[u8],
     our_identity: &IdentityKeyPair,
-    _timestamp: u64,
+    trust_roots: &[impl AsRef<[u8]>],
+    validation_time_millis: u64,
 ) -> Result<UnsealedMessage, ProtocolError> {
+    let trust_roots = trust_roots
+        .iter()
+        .map(|root| libsignal_protocol::PublicKey::deserialize(root.as_ref()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| ProtocolError::InvalidKey(format!("invalid sealed-sender trust root: {e}")))?;
+
     if data.is_empty() {
         return Err(ProtocolError::InvalidMessage(
             "empty sealed sender data".into(),
@@ -465,61 +430,47 @@ pub fn unseal(
         .ok_or_else(|| ProtocolError::InvalidMessage("missing content in USMC".into()))?;
     let usmc_type = usmc.r#type.unwrap_or(1) as u32;
 
-    // 9. Parse sender certificate to extract UUID and device ID
-    let sender_cert = sealed_sender_proto::SenderCertificate::decode(sender_cert_bytes.as_slice())
-        .map_err(|e| {
-            ProtocolError::InvalidMessage(format!("failed to decode SenderCertificate: {e}"))
-        })?;
-
-    let cert_inner_bytes = sender_cert.certificate.ok_or_else(|| {
-        ProtocolError::InvalidMessage("missing certificate field in SenderCertificate".into())
-    })?;
-    let cert_inner =
-        sealed_sender_proto::sender_certificate::Certificate::decode(cert_inner_bytes.as_slice())
-            .map_err(|e| {
-            ProtocolError::InvalidMessage(format!(
-                "failed to decode SenderCertificate.Certificate: {e}"
-            ))
-        })?;
-
-    // Extract sender UUID from the oneof
-    let sender_uuid_str = match cert_inner.sender_uuid {
-        Some(sealed_sender_proto::sender_certificate::certificate::SenderUuid::UuidString(
-            ref s,
-        )) => s.clone(),
-        Some(sealed_sender_proto::sender_certificate::certificate::SenderUuid::UuidBytes(
-            ref b,
-        )) => {
-            if b.len() == 16 {
-                let bytes: [u8; 16] = b[..].try_into().unwrap();
-                uuid::Uuid::from_bytes(bytes).to_string()
-            } else {
-                return Err(ProtocolError::InvalidMessage(
-                    "invalid UUID bytes length in sender certificate".into(),
-                ));
-            }
-        }
-        None => {
-            return Err(ProtocolError::InvalidMessage(
-                "missing sender UUID in certificate".into(),
-            ));
-        }
-    };
-
-    let sender_uuid = uuid::Uuid::parse_str(&sender_uuid_str)
-        .map_err(|e| ProtocolError::InvalidMessage(format!("invalid sender UUID: {e}")))?;
-    let sender_device_id = DeviceId(cert_inner.sender_device.unwrap_or(1));
-
-    // 10. Verify sender identity from encrypted_static matches certificate's identityKey
-    if let Some(ref cert_identity) = cert_inner.identity_key
-        && *cert_identity != sender_identity_pub
-    {
+    // 9. Validate the sender certificate. It must be signed by a server
+    //    certificate that one of the trust roots signed, must not have expired,
+    //    and must carry the sender's identity key: the key that the static
+    //    layer above was encrypted with. libsignal rejects a certificate
+    //    without an identity key when deserializing it.
+    let certificate = libsignal_protocol::SenderCertificate::deserialize(&sender_cert_bytes)
+        .map_err(|e| ProtocolError::InvalidMessage(format!("invalid sender certificate: {e}")))?;
+    let trusted = certificate
+        .validate_with_trust_roots(
+            &trust_roots,
+            libsignal_protocol::Timestamp::from_epoch_millis(validation_time_millis),
+        )
+        .map_err(|e| ProtocolError::InvalidMessage(format!("invalid sender certificate: {e}")))?;
+    if !trusted {
         return Err(ProtocolError::InvalidMessage(
-            "sender identity key mismatch: encrypted_static != certificate identity".into(),
+            "sender certificate rejected: not signed by a trusted server, or expired".into(),
+        ));
+    }
+    let certificate_key = certificate
+        .key()
+        .map_err(|e| ProtocolError::InvalidMessage(format!("invalid sender certificate: {e}")))?
+        .serialize();
+    if *certificate_key != *sender_identity_pub {
+        return Err(ProtocolError::InvalidMessage(
+            "sender identity key mismatch: sealed layer != certificate identity".into(),
         ));
     }
 
-    // 11. Map USMC type to wire type: 1 → 3 (PreKey), 2 → 1 (Whisper)
+    let sender_uuid = certificate
+        .sender_uuid()
+        .map_err(|e| ProtocolError::InvalidMessage(format!("invalid sender certificate: {e}")))
+        .and_then(|uuid| {
+            uuid::Uuid::parse_str(uuid)
+                .map_err(|e| ProtocolError::InvalidMessage(format!("invalid sender UUID: {e}")))
+        })?;
+    let sender_device_id = certificate
+        .sender_device_id()
+        .map_err(|e| ProtocolError::InvalidMessage(format!("invalid sender certificate: {e}")))?;
+    let sender_device_id = DeviceId(u32::from(sender_device_id));
+
+    // 10. Map USMC type to wire type: 1 → 3 (PreKey), 2 → 1 (Whisper)
     let msg_type = match usmc_type {
         1 => 3, // PREKEY_MESSAGE → PreKey wire type 3
         2 => 1, // MESSAGE → Whisper wire type 1
@@ -543,65 +494,152 @@ pub fn unseal(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use libsignal_protocol::{KeyPair, ServerCertificate, Timestamp};
 
-    /// Build a mock sender certificate for testing.
-    fn build_test_sender_certificate(
-        sender_uuid: &uuid::Uuid,
-        sender_device: u32,
-        identity_key: &[u8],
+    /// The time the tests unseal at, in milliseconds since the epoch.
+    const NOW: u64 = 1_700_000_000_000;
+    const DAY: u64 = 86_400_000;
+
+    /// A trust root and a server key it certified, as Signal's server holds them.
+    struct TestServer {
+        trust_root: KeyPair,
+        server_key: KeyPair,
+        server_certificate: ServerCertificate,
+    }
+
+    impl TestServer {
+        fn new() -> Self {
+            let mut rng = rand_09::rng();
+            let trust_root = KeyPair::generate(&mut rng);
+            let server_key = KeyPair::generate(&mut rng);
+            let server_certificate =
+                ServerCertificate::new(1, server_key.public_key, &trust_root.private_key, &mut rng)
+                    .unwrap();
+            Self {
+                trust_root,
+                server_key,
+                server_certificate,
+            }
+        }
+
+        fn trust_roots(&self) -> Vec<Vec<u8>> {
+            vec![self.trust_root.public_key.serialize().to_vec()]
+        }
+
+        /// A sender certificate for `identity` (33 bytes), signed by this
+        /// server and expiring at `expires`.
+        fn certificate(
+            &self,
+            sender_uuid: &uuid::Uuid,
+            device: u32,
+            identity: &[u8],
+            expires: u64,
+        ) -> Vec<u8> {
+            libsignal_protocol::SenderCertificate::new(
+                sender_uuid.to_string(),
+                None,
+                libsignal_protocol::PublicKey::deserialize(identity).unwrap(),
+                libsignal_protocol::DeviceId::try_from(device).unwrap(),
+                Timestamp::from_epoch_millis(expires),
+                self.server_certificate.clone(),
+                &self.server_key.private_key,
+                &mut rand_09::rng(),
+            )
+            .unwrap()
+            .serialized()
+            .unwrap()
+            .to_vec()
+        }
+
+        /// A certificate signed like a real one but without an identity key,
+        /// which libsignal's constructor cannot produce.
+        fn certificate_without_identity_key(&self, sender_uuid: &uuid::Uuid) -> Vec<u8> {
+            use sealed_sender_proto::sender_certificate::{Certificate, certificate};
+            let certificate = Certificate {
+                sender_e164: None,
+                sender_uuid: Some(certificate::SenderUuid::UuidString(sender_uuid.to_string())),
+                sender_device: Some(1),
+                expires: Some(NOW + DAY),
+                identity_key: None,
+                signer: Some(certificate::Signer::Certificate(
+                    self.server_certificate.serialized().unwrap().to_vec(),
+                )),
+            }
+            .encode_to_vec();
+            let signature = self
+                .server_key
+                .private_key
+                .calculate_signature(&certificate, &mut rand_09::rng())
+                .unwrap();
+            sealed_sender_proto::SenderCertificate {
+                certificate: Some(certificate),
+                signature: Some(signature.to_vec()),
+            }
+            .encode_to_vec()
+        }
+    }
+
+    /// Seal `content` from `sender` to `recipient` with `certificate`.
+    fn seal_to(
+        recipient: &IdentityKeyPair,
+        sender: &IdentityKeyPair,
+        certificate: &[u8],
+        wire_type: u32,
+        group_id: Option<&[u8]>,
+        content: &[u8],
     ) -> Vec<u8> {
-        let cert_inner = sealed_sender_proto::sender_certificate::Certificate {
-            sender_e164: None,
-            sender_uuid: Some(
-                sealed_sender_proto::sender_certificate::certificate::SenderUuid::UuidString(
-                    sender_uuid.to_string(),
-                ),
-            ),
-            sender_device: Some(sender_device),
-            expires: Some(u64::MAX),
-            identity_key: Some(identity_key.to_vec()),
-            signer: None,
-        };
-        let cert_inner_bytes = cert_inner.encode_to_vec();
+        seal(
+            content,
+            wire_type,
+            certificate,
+            sender,
+            recipient.public_key().serialize(),
+            1,
+            group_id,
+        )
+        .unwrap()
+    }
 
-        let sender_cert = sealed_sender_proto::SenderCertificate {
-            certificate: Some(cert_inner_bytes),
-            signature: Some(vec![0u8; 64]), // dummy signature
-        };
-        sender_cert.encode_to_vec()
+    /// Unseal a message sealed with a certificate built by `make_certificate`
+    /// from the sender's identity key, against the given trust roots.
+    fn unseal_with(
+        make_certificate: impl FnOnce(&[u8]) -> Vec<u8>,
+        trust_roots: &[Vec<u8>],
+    ) -> Result<UnsealedMessage, ProtocolError> {
+        let sender = IdentityKeyPair::generate();
+        let recipient = IdentityKeyPair::generate();
+        let certificate = make_certificate(sender.public_key().serialize());
+        let sealed = seal_to(&recipient, &sender, &certificate, 3, None, b"hi");
+        unseal(&sealed, &recipient, trust_roots, NOW)
     }
 
     #[test]
     fn seal_unseal_roundtrip() {
+        let server = TestServer::new();
         let sender_identity = IdentityKeyPair::generate();
         let recipient_identity = IdentityKeyPair::generate();
         let sender_uuid = uuid::Uuid::new_v4();
         let inner_content = b"Hello via sealed sender!";
-
-        let sender_cert_bytes = build_test_sender_certificate(
+        let certificate = server.certificate(
             &sender_uuid,
             2,
             sender_identity.public_key().serialize(),
+            NOW + DAY,
         );
 
         // Seal: PreKey message (wire type 3)
-        let sealed = seal(
-            inner_content,
-            3,
-            &sender_cert_bytes,
+        let sealed = seal_to(
+            &recipient_identity,
             &sender_identity,
-            recipient_identity.public_key().serialize(),
-            1,
+            &certificate,
+            3,
             None,
-        )
-        .unwrap();
-
+            inner_content,
+        );
         // Version byte should be 0x11
         assert_eq!(sealed[0], 0x11);
 
-        // Unseal from recipient's perspective
-        let unsealed = unseal(&sealed, &recipient_identity, 0).unwrap();
-
+        let unsealed = unseal(&sealed, &recipient_identity, &server.trust_roots(), NOW).unwrap();
         assert_eq!(unsealed.sender_uuid, sender_uuid);
         assert_eq!(unsealed.sender_device_id.0, 2);
         assert_eq!(unsealed.msg_type, 3); // PreKey wire type
@@ -614,58 +652,81 @@ mod tests {
 
     #[test]
     fn seal_unseal_whisper_type() {
+        let server = TestServer::new();
         let sender_identity = IdentityKeyPair::generate();
         let recipient_identity = IdentityKeyPair::generate();
-        let sender_uuid = uuid::Uuid::new_v4();
-
-        let sender_cert_bytes = build_test_sender_certificate(
-            &sender_uuid,
+        let certificate = server.certificate(
+            &uuid::Uuid::new_v4(),
             1,
             sender_identity.public_key().serialize(),
+            NOW + DAY,
         );
 
         // Seal: Whisper message (wire type 1)
-        let sealed = seal(
-            b"whisper content",
-            1,
-            &sender_cert_bytes,
+        let sealed = seal_to(
+            &recipient_identity,
             &sender_identity,
-            recipient_identity.public_key().serialize(),
+            &certificate,
             1,
             None,
-        )
-        .unwrap();
+            b"whisper content",
+        );
 
-        let unsealed = unseal(&sealed, &recipient_identity, 0).unwrap();
+        let unsealed = unseal(&sealed, &recipient_identity, &server.trust_roots(), NOW).unwrap();
         assert_eq!(unsealed.msg_type, 1); // Whisper wire type
         assert_eq!(unsealed.content, b"whisper content");
     }
 
     #[test]
+    fn seal_unseal_with_group_id() {
+        let server = TestServer::new();
+        let sender_identity = IdentityKeyPair::generate();
+        let recipient_identity = IdentityKeyPair::generate();
+        let sender_uuid = uuid::Uuid::new_v4();
+        let certificate = server.certificate(
+            &sender_uuid,
+            1,
+            sender_identity.public_key().serialize(),
+            NOW + DAY,
+        );
+
+        let sealed = seal_to(
+            &recipient_identity,
+            &sender_identity,
+            &certificate,
+            3,
+            Some(b"some-group-id"),
+            b"group msg",
+        );
+
+        let unsealed = unseal(&sealed, &recipient_identity, &server.trust_roots(), NOW).unwrap();
+        assert_eq!(unsealed.sender_uuid, sender_uuid);
+        assert_eq!(unsealed.content, b"group msg");
+    }
+
+    #[test]
     fn unseal_wrong_recipient_fails() {
+        let server = TestServer::new();
         let sender_identity = IdentityKeyPair::generate();
         let recipient_identity = IdentityKeyPair::generate();
         let wrong_identity = IdentityKeyPair::generate();
-
-        let sender_cert_bytes = build_test_sender_certificate(
+        let certificate = server.certificate(
             &uuid::Uuid::new_v4(),
             1,
             sender_identity.public_key().serialize(),
+            NOW + DAY,
+        );
+        let sealed = seal_to(
+            &recipient_identity,
+            &sender_identity,
+            &certificate,
+            3,
+            None,
+            b"test",
         );
 
-        let sealed = seal(
-            b"test",
-            3,
-            &sender_cert_bytes,
-            &sender_identity,
-            recipient_identity.public_key().serialize(),
-            1,
-            None,
-        )
-        .unwrap();
-
         // Unsealing with the wrong identity key should fail (MAC mismatch)
-        assert!(unseal(&sealed, &wrong_identity, 0).is_err());
+        assert!(unseal(&sealed, &wrong_identity, &server.trust_roots(), NOW).is_err());
     }
 
     #[test]
@@ -673,108 +734,116 @@ mod tests {
         let recipient = IdentityKeyPair::generate();
         // Version byte 0x21 → version 2, unsupported
         let data = vec![0x21, 0x00, 0x01, 0x02];
-        assert!(unseal(&data, &recipient, 0).is_err());
+        assert!(unseal(&data, &recipient, &TestServer::new().trust_roots(), NOW).is_err());
     }
 
     #[test]
     fn unseal_rejects_empty() {
         let recipient = IdentityKeyPair::generate();
-        assert!(unseal(&[], &recipient, 0).is_err());
+        assert!(unseal(&[], &recipient, &TestServer::new().trust_roots(), NOW).is_err());
+    }
+
+    // ---- sender certificate validation ----
+
+    fn assert_rejected(result: Result<UnsealedMessage, ProtocolError>, reason: &str) {
+        match result {
+            Ok(_) => panic!("accepted; expected a rejection containing {reason:?}"),
+            Err(e) => assert!(
+                e.to_string().contains(reason),
+                "rejected for another reason: {e}"
+            ),
+        }
     }
 
     #[test]
-    fn seal_unseal_with_group_id() {
-        let sender_identity = IdentityKeyPair::generate();
-        let recipient_identity = IdentityKeyPair::generate();
-        let sender_uuid = uuid::Uuid::new_v4();
-        let group_id = b"some-group-id";
-
-        let sender_cert_bytes = build_test_sender_certificate(
-            &sender_uuid,
-            1,
-            sender_identity.public_key().serialize(),
-        );
-
-        let sealed = seal(
-            b"group msg",
-            3,
-            &sender_cert_bytes,
-            &sender_identity,
-            recipient_identity.public_key().serialize(),
-            1,
-            Some(group_id),
-        )
-        .unwrap();
-
-        let unsealed = unseal(&sealed, &recipient_identity, 0).unwrap();
-        assert_eq!(unsealed.sender_uuid, sender_uuid);
-        assert_eq!(unsealed.content, b"group msg");
-    }
-
-    // ---- validate_certificate_expiry tests ----
-
-    #[test]
-    fn certificate_expiry_valid() {
-        let cert = SenderCertificate {
-            signer: IdentityKey::from_bytes(&[0x05; 33]).unwrap(),
-            key: vec![0; 32],
-            sender_uuid: uuid::Uuid::new_v4().to_string(),
-            sender_e164: None,
-            sender_device_id: DeviceId(1),
-            expiration: u64::MAX,
-            serialized: vec![],
-        };
-        assert!(validate_certificate_expiry(&cert, 1000).is_ok());
-    }
-
-    #[test]
-    fn certificate_expiry_expired() {
-        let cert = SenderCertificate {
-            signer: IdentityKey::from_bytes(&[0x05; 33]).unwrap(),
-            key: vec![0; 32],
-            sender_uuid: uuid::Uuid::new_v4().to_string(),
-            sender_e164: None,
-            sender_device_id: DeviceId(1),
-            expiration: 500,
-            serialized: vec![],
-        };
-        let result = validate_certificate_expiry(&cert, 1000);
-        assert!(result.is_err());
-        assert!(format!("{}", result.unwrap_err()).contains("expired"));
-    }
-
-    // ---- validate_certificate_sender tests ----
-
-    #[test]
-    fn certificate_sender_matches() {
+    fn accepts_certificate_from_any_configured_root() {
+        let server = TestServer::new();
+        let mut roots = TestServer::new().trust_roots();
+        roots.extend(server.trust_roots());
         let uuid = uuid::Uuid::new_v4();
-        let cert = SenderCertificate {
-            signer: IdentityKey::from_bytes(&[0x05; 33]).unwrap(),
-            key: vec![0; 32],
-            sender_uuid: uuid.to_string(),
-            sender_e164: None,
-            sender_device_id: DeviceId(1),
-            expiration: u64::MAX,
-            serialized: vec![],
-        };
-        assert!(validate_certificate_sender(&cert, &uuid).is_ok());
+        let unsealed =
+            unseal_with(|key| server.certificate(&uuid, 1, key, NOW + DAY), &roots).unwrap();
+        assert_eq!(unsealed.sender_uuid, uuid);
     }
 
     #[test]
-    fn certificate_sender_mismatch() {
-        let cert_uuid = uuid::Uuid::new_v4();
-        let other_uuid = uuid::Uuid::new_v4();
-        let cert = SenderCertificate {
-            signer: IdentityKey::from_bytes(&[0x05; 33]).unwrap(),
-            key: vec![0; 32],
-            sender_uuid: cert_uuid.to_string(),
-            sender_e164: None,
-            sender_device_id: DeviceId(1),
-            expiration: u64::MAX,
-            serialized: vec![],
-        };
-        let result = validate_certificate_sender(&cert, &other_uuid);
-        assert!(result.is_err());
-        assert!(format!("{}", result.unwrap_err()).contains("mismatch"));
+    fn rejects_certificate_from_unknown_trust_root() {
+        let server = TestServer::new();
+        let other = TestServer::new();
+        let uuid = uuid::Uuid::new_v4();
+        let result = unseal_with(
+            |key| server.certificate(&uuid, 1, key, NOW + DAY),
+            &other.trust_roots(),
+        );
+        assert_rejected(result, "not signed by a trusted server");
+    }
+
+    #[test]
+    fn rejects_every_certificate_without_trust_roots() {
+        let server = TestServer::new();
+        let uuid = uuid::Uuid::new_v4();
+        let result = unseal_with(|key| server.certificate(&uuid, 1, key, NOW + DAY), &[]);
+        assert_rejected(result, "not signed by a trusted server");
+    }
+
+    #[test]
+    fn rejects_expired_certificate() {
+        let server = TestServer::new();
+        let uuid = uuid::Uuid::new_v4();
+        let result = unseal_with(
+            |key| server.certificate(&uuid, 1, key, NOW - 1),
+            &server.trust_roots(),
+        );
+        assert_rejected(result, "or expired");
+    }
+
+    #[test]
+    fn rejects_certificate_with_forged_signature() {
+        let server = TestServer::new();
+        let uuid = uuid::Uuid::new_v4();
+        let result = unseal_with(
+            |key| {
+                let bytes = server.certificate(&uuid, 1, key, NOW + DAY);
+                let mut cert = sealed_sender_proto::SenderCertificate::decode(&bytes[..]).unwrap();
+                cert.signature.as_mut().unwrap()[0] ^= 1;
+                cert.encode_to_vec()
+            },
+            &server.trust_roots(),
+        );
+        assert_rejected(result, "not signed by a trusted server");
+    }
+
+    #[test]
+    fn rejects_certificate_without_identity_key() {
+        let server = TestServer::new();
+        let uuid = uuid::Uuid::new_v4();
+        let result = unseal_with(
+            |_| server.certificate_without_identity_key(&uuid),
+            &server.trust_roots(),
+        );
+        assert_rejected(result, "invalid sender certificate");
+    }
+
+    #[test]
+    fn rejects_certificate_for_another_identity() {
+        let server = TestServer::new();
+        let someone_else = IdentityKeyPair::generate();
+        let uuid = uuid::Uuid::new_v4();
+        let result = unseal_with(
+            |_| server.certificate(&uuid, 1, someone_else.public_key().serialize(), NOW + DAY),
+            &server.trust_roots(),
+        );
+        assert_rejected(result, "identity key mismatch");
+    }
+
+    #[test]
+    fn rejects_malformed_trust_root() {
+        let server = TestServer::new();
+        let uuid = uuid::Uuid::new_v4();
+        let result = unseal_with(
+            |key| server.certificate(&uuid, 1, key, NOW + DAY),
+            &[vec![0x05; 3]],
+        );
+        assert_rejected(result, "invalid sealed-sender trust root");
     }
 }

@@ -41,8 +41,8 @@ pub use message::{
     SIGNAL_MESSAGE_VERSION, WirePreKeySignalMessage, WireSenderKeyMessage, WireSignalMessage,
 };
 pub use sealed_sender::{
-    SenderCertificate, UnidentifiedAccessMode, UnsealedMessage, seal as seal_sealed_sender,
-    unseal as unseal_sealed_sender, validate_certificate_expiry, validate_certificate_sender,
+    UnidentifiedAccessMode, UnsealedMessage, seal as seal_sealed_sender,
+    unseal as unseal_sealed_sender,
 };
 pub use sender_key::SenderKeyRecord;
 pub use session::SessionRecord;

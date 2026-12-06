@@ -568,3 +568,119 @@ async fn signal_rs_real_content_roundtrip() {
         decoded_dm.profile_key.as_ref().map(|k| k.len())
     );
 }
+
+/// libsignal seals a message with a sender certificate that chains to a test
+/// trust root; signal-rs unseals it, validates the certificate against that
+/// root and recovers the sender. Against another root, or after the
+/// certificate expires, signal-rs refuses it.
+#[tokio::test]
+async fn libsignal_seal_signal_rs_unseal_validates_certificate() {
+    let mut rng = rand_09::rng();
+    let now_ms = 1_700_000_000_000u64;
+    let day_ms = 86_400_000u64;
+
+    // Bob, the recipient: libsignal keys, used by signal-rs to unseal.
+    let bob_identity = IdentityKeyPair::generate(&mut rng);
+    let bob_device = DeviceId::try_from(1u32).expect("device id");
+    let bob_spk = KeyPair::generate(&mut rng);
+    let bob_spk_sig = bob_identity
+        .private_key()
+        .calculate_signature(&bob_spk.public_key.serialize(), &mut rng)
+        .expect("SPK signature");
+    let bob_kyber = kem::KeyPair::generate(kem::KeyType::Kyber1024, &mut rng);
+    let bob_kyber_sig = bob_identity
+        .private_key()
+        .calculate_signature(&bob_kyber.public_key.serialize(), &mut rng)
+        .expect("Kyber signature");
+    let bundle = PreKeyBundle::new(
+        42,
+        bob_device,
+        None,
+        1u32.into(),
+        bob_spk.public_key,
+        bob_spk_sig.to_vec(),
+        2u32.into(),
+        bob_kyber.public_key.clone(),
+        bob_kyber_sig.to_vec(),
+        *bob_identity.identity_key(),
+    )
+    .expect("bundle");
+
+    // Alice, the sender: entirely libsignal.
+    let alice_identity = IdentityKeyPair::generate(&mut rng);
+    let alice_uuid = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+    let mut alice_store = InMemSignalProtocolStore::new(alice_identity, 123).expect("alice store");
+    let bob_address = ProtocolAddress::new("bob".to_string(), bob_device);
+    process_prekey_bundle(
+        &bob_address,
+        &mut alice_store.session_store,
+        &mut alice_store.identity_store,
+        &bundle,
+        std::time::SystemTime::now(),
+        &mut rng,
+    )
+    .await
+    .expect("process bundle");
+
+    // The server's certificate chain, and Alice's sender certificate.
+    let trust_root = KeyPair::generate(&mut rng);
+    let server_key = KeyPair::generate(&mut rng);
+    let server_cert =
+        ServerCertificate::new(1, server_key.public_key, &trust_root.private_key, &mut rng)
+            .expect("server cert");
+    let sender_cert = SenderCertificate::new(
+        alice_uuid.to_string(),
+        None,
+        *alice_identity.public_key(),
+        DeviceId::try_from(3u32).expect("device id"),
+        Timestamp::from_epoch_millis(now_ms + day_ms),
+        server_cert,
+        &server_key.private_key,
+        &mut rng,
+    )
+    .expect("sender cert");
+
+    let sealed = sealed_sender_encrypt(
+        &bob_address,
+        &sender_cert,
+        b"hello from libsignal",
+        &mut alice_store.session_store,
+        &mut alice_store.identity_store,
+        std::time::SystemTime::now(),
+        &mut rng,
+    )
+    .await
+    .expect("sealed_sender_encrypt");
+
+    let bob = signal_rs_protocol::IdentityKeyPair::new(
+        signal_rs_protocol::IdentityKey::from_bytes(&bob_identity.identity_key().serialize())
+            .expect("bob identity key"),
+        bob_identity.private_key().serialize().to_vec(),
+    )
+    .expect("bob identity");
+    let roots = [trust_root.public_key.serialize().to_vec()];
+
+    let unsealed = signal_rs_protocol::unseal_sealed_sender(&sealed, &bob, &roots, now_ms)
+        .expect("signal-rs unseals libsignal's message");
+    assert_eq!(unsealed.sender_uuid.to_string(), alice_uuid);
+    assert_eq!(unsealed.sender_device_id.0, 3);
+    assert_eq!(
+        unsealed.msg_type, 3,
+        "first message of a session is a PreKey message"
+    );
+    assert_eq!(
+        unsealed.sender_identity_key,
+        alice_identity.public_key().serialize().to_vec()
+    );
+
+    let other_root = [KeyPair::generate(&mut rng).public_key.serialize().to_vec()];
+    assert!(
+        signal_rs_protocol::unseal_sealed_sender(&sealed, &bob, &other_root, now_ms).is_err(),
+        "accepted a certificate from an unknown trust root"
+    );
+    assert!(
+        signal_rs_protocol::unseal_sealed_sender(&sealed, &bob, &roots, now_ms + 2 * day_ms)
+            .is_err(),
+        "accepted an expired certificate"
+    );
+}

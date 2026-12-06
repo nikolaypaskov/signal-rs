@@ -11,8 +11,6 @@ use serde::{Deserialize, Serialize};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
-use signal_rs_protocol::sealed_sender;
-use signal_rs_protocol::stores::IdentityKeyStore;
 use signal_rs_store::Database;
 use signal_rs_store::models::message::MessageType;
 
@@ -136,49 +134,18 @@ impl ReceiveHelper {
             return Ok(None);
         }
 
-        // Step 2: Handle sealed sender envelopes (type 6 = UNIDENTIFIED_SENDER).
-        // For sealed sender, the content field contains the sealed ciphertext
-        // which wraps sender info + the real Content protobuf.
-        let (source_uuid_str, content_bytes) = if envelope_type == 6 {
-            let sealed_data = match envelope.content {
-                Some(ref c) => c.clone(),
-                None => {
-                    warn!("sealed sender envelope has no content");
-                    return Ok(None);
-                }
-            };
+        // Step 2: Sealed sender envelopes (type 6 = UNIDENTIFIED_SENDER) must be
+        // unsealed, with their sender certificate validated, by the manager
+        // before they reach this helper (it passes them on as type 8). This
+        // helper has no trust roots and cannot validate a certificate, so it
+        // refuses them.
+        if envelope_type == 6 {
+            warn!("sealed sender envelope reached the receive helper undecrypted; dropping it");
+            return Ok(None);
+        }
 
-            let identity = match db.get_identity_key_pair() {
-                Ok(id) => id,
-                Err(e) => {
-                    warn!(error = %e, "sealed sender envelope received but failed to load identity key");
-                    return Ok(None);
-                }
-            };
-
-            match sealed_sender::unseal(&sealed_data, &identity, timestamp) {
-                Ok(unsealed) => {
-                    let sender_uuid = unsealed.sender_uuid.to_string();
-                    info!(
-                        sender = %sender_uuid,
-                        device = unsealed.sender_device_id.value(),
-                        msg_type = unsealed.msg_type,
-                        timestamp,
-                        "unsealed sealed sender envelope"
-                    );
-                    // Note: unsealed.content is still encrypted (inner Signal message).
-                    // In the normal flow, the manager's decrypt_envelope() handles type 6
-                    // before passing to the receive helper, so this path is only reached
-                    // if process_single_envelope is called directly with raw envelopes.
-                    (sender_uuid, unsealed.content)
-                }
-                Err(e) => {
-                    warn!(error = %e, "failed to unseal sealed sender envelope");
-                    return Err(crate::error::ManagerError::Protocol(e));
-                }
-            }
-        } else {
-            // Normal envelope: source_service_id is in the envelope header
+        // Normal envelope: source_service_id is in the envelope header
+        let (source_uuid_str, content_bytes) = {
             let source = envelope
                 .source_service_id
                 .as_deref()
