@@ -59,7 +59,7 @@ indicatif = "0.17"
 inquire = "0.7"
 
 # Tables
-tabled = { version = "0.17", features = ["derive"] }
+tabled = { version = "0.22", features = ["derive"] }
 
 # Clipboard
 arboard = "3"
