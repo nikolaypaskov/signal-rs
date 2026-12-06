@@ -42,6 +42,7 @@ tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
 
 # Storage
 rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl", "blob"] }
+libc = "0.2"
 
 # CLI
 clap = { version = "4.5", features = ["derive", "env", "wrap_help"] }

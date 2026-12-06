@@ -38,6 +38,14 @@ pub enum StoreError {
         supported: u32,
     },
 
+    /// Another process is using this account database (see [`crate::InstanceLock`]).
+    #[error(
+        "another signal-rs process is using this account (lock held on {}); \
+         stop it first, for example the daemon, the TUI or the bridge",
+        .0.display()
+    )]
+    InUse(std::path::PathBuf),
+
     /// The database could not be decrypted: the passphrase is wrong, or the
     /// file is not a signal-rs database (SQLCipher cannot tell these apart).
     #[error("wrong passphrase: could not decrypt database")]

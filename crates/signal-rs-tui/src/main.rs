@@ -110,6 +110,17 @@ async fn main() -> Result<()> {
         None
     };
 
+    // The TUI connects to the service and changes protocol state from more
+    // than one connection; the process holds the account's instance lock
+    // for as long as it runs.
+    let _instance_lock = match db_path.as_ref().filter(|_| db_exists) {
+        Some(path) => Some(
+            signal_rs_store::InstanceLock::acquire(path)
+                .map_err(|e| color_eyre::eyre::eyre!("{e}"))?,
+        ),
+        None => None,
+    };
+
     let mut app = if db_exists {
         let path = db_path.as_ref().unwrap();
         tracing::info!(?path, "found existing database");

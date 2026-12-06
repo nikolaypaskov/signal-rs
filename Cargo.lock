@@ -3624,6 +3624,7 @@ dependencies = [
 name = "signal-rs-store"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "rpassword",
  "rusqlite",
  "serde",

@@ -187,6 +187,12 @@ Other:       daemon, backup, search, history
 
 Many commands belong to features the [Status](#status) table marks as partial or not working.
 
+### One process per account
+
+Only one signal-rs process can use an account at a time. The daemon, the TUI, the bridge and every command that talks to Signal take a lock on the account's database; a second one stops at once with "another signal-rs process is using this account". Commands that only read (`history`, `search`, `status` and the `list-*` commands) work alongside.
+
+Until the daemon accepts commands from other processes, stop it (or the TUI, or the bridge) before running a one-shot command such as `send`.
+
 ### Output formats
 
 ```bash

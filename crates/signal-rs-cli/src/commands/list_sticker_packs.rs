@@ -4,7 +4,7 @@ use color_eyre::Result;
 pub struct ListStickerPacksArgs {}
 
 pub async fn execute(_args: ListStickerPacksArgs) -> Result<()> {
-    let manager = super::load_manager(None, None, None)?;
+    let manager = super::load_manager_read_only(None, None, None)?;
 
     use signal_rs_manager::manager::SignalManager;
 

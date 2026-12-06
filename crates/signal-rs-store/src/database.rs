@@ -20,6 +20,10 @@ use crate::migrations::MIGRATIONS;
 pub struct Database {
     /// The underlying SQLite connection.
     conn: Connection,
+    /// The account's instance lock, for a database opened with
+    /// [`Database::open_exclusive`]. Declared after `conn`, so the connection
+    /// is closed before the lock is released.
+    _instance_lock: Option<crate::InstanceLock>,
 }
 
 impl Database {
@@ -29,10 +33,33 @@ impl Database {
     /// the passphrase by reading from the database. Returns `WrongPassphrase`
     /// if the key is incorrect.
     pub fn open(path: &Path, passphrase: &str) -> Result<Self> {
+        Self::open_with_lock(path, passphrase, None)
+    }
+
+    /// Open the database as the one process that may change it.
+    ///
+    /// Takes the account's [`InstanceLock`](crate::InstanceLock) first and
+    /// fails at once with [`StoreError::InUse`] if another process holds it.
+    /// The lock is held until the returned `Database` is dropped. Use this
+    /// in any process that connects to the service or changes protocol
+    /// state; read-only tools can use [`Database::open`].
+    pub fn open_exclusive(path: &Path, passphrase: &str) -> Result<Self> {
+        let lock = crate::InstanceLock::acquire(path)?;
+        Self::open_with_lock(path, passphrase, Some(lock))
+    }
+
+    fn open_with_lock(
+        path: &Path,
+        passphrase: &str,
+        lock: Option<crate::InstanceLock>,
+    ) -> Result<Self> {
         debug!(?path, "opening encrypted database");
         let conn = Connection::open(path)?;
         Self::apply_key(&conn, passphrase)?;
-        let db = Self { conn };
+        let db = Self {
+            conn,
+            _instance_lock: lock,
+        };
         db.configure_pragmas()?;
         db.migrate()?;
         Ok(db)
@@ -46,7 +73,10 @@ impl Database {
         debug!("opening in-memory database");
         let conn = Connection::open_in_memory()?;
         Self::apply_key(&conn, "test")?;
-        let db = Self { conn };
+        let db = Self {
+            conn,
+            _instance_lock: None,
+        };
         db.configure_pragmas()?;
         db.migrate()?;
         Ok(db)

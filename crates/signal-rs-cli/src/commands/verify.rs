@@ -62,7 +62,7 @@ pub async fn execute(args: VerifyArgs) -> Result<()> {
     let passphrase = passphrase::resolve_passphrase(None)
         .map_err(|e| color_eyre::eyre::eyre!("passphrase resolution failed: {e}"))?;
 
-    let store = Database::open(&db_path, &passphrase)
+    let store = Database::open_exclusive(&db_path, &passphrase)
         .map_err(|e| color_eyre::eyre::eyre!("failed to open database: {e}"))?;
 
     let config = ServiceConfig::from_env(ServiceEnvironment::Production);

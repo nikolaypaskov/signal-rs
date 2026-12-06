@@ -44,7 +44,7 @@ pub async fn execute(args: RegisterArgs) -> Result<()> {
     let pp = passphrase::prompt_new_passphrase()
         .map_err(|e| color_eyre::eyre::eyre!("passphrase prompt failed: {e}"))?;
 
-    let store = Database::open(&db_path, &pp)
+    let store = Database::open_exclusive(&db_path, &pp)
         .map_err(|e| color_eyre::eyre::eyre!("failed to open database: {e}"))?;
 
     let config = ServiceConfig::from_env(ServiceEnvironment::Production);

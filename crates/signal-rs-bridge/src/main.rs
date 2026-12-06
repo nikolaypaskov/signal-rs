@@ -737,8 +737,8 @@ fn load_manager(
     let passphrase = signal_rs_store::passphrase::resolve_passphrase(db_passphrase)
         .map_err(|e| eyre!("passphrase resolution failed: {e}"))?;
 
-    let store =
-        Database::open(&db_path, &passphrase).map_err(|e| eyre!("failed to open database: {e}"))?;
+    let store = Database::open_exclusive(&db_path, &passphrase)
+        .map_err(|e| eyre!("failed to open database: {e}"))?;
 
     let uuid_str = store
         .get_kv_string(account_keys::ACI_UUID)
