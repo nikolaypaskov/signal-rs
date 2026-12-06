@@ -2,6 +2,7 @@
 name = "signal-rs-bridge"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 
 [[bin]]
 name = "signal-rs-bridge"

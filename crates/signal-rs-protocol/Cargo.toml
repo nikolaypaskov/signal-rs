@@ -2,6 +2,7 @@
 name = "signal-rs-protocol"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 signal-rs-protos = { workspace = true }

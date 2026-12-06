@@ -8,10 +8,6 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  # Cargo.lock is not committed, so every job resolves afresh. Pick the newest
-  # dependency versions that still support the workspace rust-version (1.88),
-  # on every OS, instead of failing on crates that need a newer rustc.
-  CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
 
 jobs:
   build:
@@ -49,10 +45,10 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Build
-        run: cargo build
+        run: cargo build --locked
 
       - name: Test
-        run: cargo test
+        run: cargo test --locked
 
       - name: Clippy
-        run: cargo clippy -- -D warnings
+        run: cargo clippy --locked -- -D warnings
