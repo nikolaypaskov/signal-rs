@@ -6,7 +6,6 @@ pub mod account;
 pub mod attachment;
 pub mod cds;
 pub mod certificate;
-pub mod groups_v2;
 pub mod keys;
 pub mod message;
 pub mod profile;

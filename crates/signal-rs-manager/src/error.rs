@@ -52,6 +52,10 @@ pub enum ManagerError {
     #[error("permission denied: {0}")]
     PermissionDenied(String),
 
+    /// The operation is not implemented yet.
+    #[error("not implemented: {0}")]
+    NotImplemented(&'static str),
+
     /// A catch-all error for miscellaneous failures.
     #[error("{0}")]
     Other(String),
