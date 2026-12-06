@@ -7,6 +7,7 @@
 
 pub mod database;
 pub mod error;
+pub mod files;
 pub mod lock;
 pub mod migrations;
 pub mod models;

@@ -177,8 +177,12 @@ async fn execute_export(args: ExportArgs, global: &GlobalOpts) -> Result<()> {
         .map_err(|e| color_eyre::eyre::eyre!("failed to serialize backup: {e}"))?;
 
     if let Some(ref output_path) = args.output {
-        std::fs::write(output_path, &json)
-            .map_err(|e| color_eyre::eyre::eyre!("failed to write backup file: {e}"))?;
+        // The export holds every message in plain text: owner-only.
+        signal_rs_store::files::write_private_file(
+            std::path::Path::new(output_path),
+            json.as_bytes(),
+        )
+        .map_err(|e| color_eyre::eyre::eyre!("failed to write backup file: {e}"))?;
         eprintln!(
             "Backup exported to {} ({} contacts, {} groups, {} threads).",
             output_path,

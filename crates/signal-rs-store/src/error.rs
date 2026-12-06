@@ -60,6 +60,10 @@ pub enum StoreError {
         timestamp: i64,
     },
 
+    /// An empty passphrase, which SQLCipher would take as "no encryption".
+    #[error("the database passphrase must not be empty")]
+    EmptyPassphrase,
+
     /// The database could not be decrypted: the passphrase is wrong, or the
     /// file is not a signal-rs database (SQLCipher cannot tell these apart).
     #[error("wrong passphrase: could not decrypt database")]

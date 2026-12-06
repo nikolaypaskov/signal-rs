@@ -718,7 +718,7 @@ fn load_manager(
     db_passphrase: Option<&str>,
 ) -> Result<ManagerImpl> {
     let dir = config_dir.map(PathBuf::from).unwrap_or_else(data_dir);
-    std::fs::create_dir_all(&dir)?;
+    signal_rs_store::files::create_private_dir(&dir)?;
 
     let db_path = if let Some(phone) = account {
         let normalized = phone.replace('+', "");

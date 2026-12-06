@@ -113,7 +113,7 @@ fn load_manager_with(
 ) -> color_eyre::Result<ManagerImpl> {
     let dir = config_dir.map(PathBuf::from).unwrap_or_else(data_dir);
 
-    std::fs::create_dir_all(&dir)?;
+    signal_rs_store::files::create_private_dir(&dir)?;
 
     let db_path = if let Some(phone) = account {
         let normalized = phone.replace('+', "");
@@ -204,7 +204,7 @@ pub fn load_database(
 ) -> color_eyre::Result<Database> {
     let dir = config_dir.map(PathBuf::from).unwrap_or_else(data_dir);
 
-    std::fs::create_dir_all(&dir)?;
+    signal_rs_store::files::create_private_dir(&dir)?;
 
     let db_path = if let Some(phone) = account {
         let normalized = phone.replace('+', "");
@@ -229,7 +229,7 @@ pub fn load_database(
 fn resolve_or_migrate_passphrase(
     db_path: &std::path::Path,
     cli_passphrase: Option<&str>,
-) -> color_eyre::Result<String> {
+) -> color_eyre::Result<signal_rs_store::passphrase::Passphrase> {
     use signal_rs_store::passphrase;
 
     if db_path.exists() && !Database::is_encrypted(db_path)? {
@@ -237,7 +237,7 @@ fn resolve_or_migrate_passphrase(
             "Unencrypted database detected at {}. Encrypting...",
             db_path.display()
         );
-        let pp = passphrase::prompt_new_passphrase()
+        let pp = passphrase::new_passphrase(cli_passphrase)
             .map_err(|e| eyre!("passphrase prompt failed: {e}"))?;
         Database::encrypt_existing(db_path, &pp)
             .map_err(|e| eyre!("failed to encrypt database: {e}"))?;

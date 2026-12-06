@@ -54,6 +54,17 @@ impl Database {
         lock: Option<crate::InstanceLock>,
     ) -> Result<Self> {
         debug!(?path, "opening encrypted database");
+        if passphrase.is_empty() {
+            return Err(StoreError::EmptyPassphrase);
+        }
+        // SQLite gives the WAL and shared-memory files the database file's
+        // mode, so making it owner-only covers all three (existing ones too).
+        crate::files::create_private_file(path)?;
+        for suffix in ["-wal", "-shm"] {
+            let mut sidecar = path.as_os_str().to_owned();
+            sidecar.push(suffix);
+            crate::files::restrict(Path::new(&sidecar))?;
+        }
         let conn = Connection::open(path)?;
         Self::apply_key(&conn, passphrase)?;
         let db = Self {
@@ -122,35 +133,55 @@ impl Database {
 
     /// Encrypt an existing plaintext database file in place.
     ///
-    /// Uses SQLCipher's `sqlcipher_export()` to copy data from the plaintext
-    /// database into a new encrypted database, then replaces the original.
+    /// Uses SQLCipher's `sqlcipher_export()` to copy the plaintext database
+    /// into a new encrypted file next to it, checks that the copy opens with
+    /// `passphrase`, then replaces the original. A copy left by an
+    /// interrupted attempt is discarded first; on failure the original is
+    /// untouched.
     pub fn encrypt_existing(path: &Path, passphrase: &str) -> Result<()> {
+        if passphrase.is_empty() {
+            return Err(StoreError::EmptyPassphrase);
+        }
         let encrypted_path = path.with_extension("db.encrypting");
+        let target = encrypted_path.to_str().ok_or_else(|| {
+            StoreError::InvalidData(format!(
+                "database path is not valid UTF-8: {}",
+                encrypted_path.display()
+            ))
+        })?;
+        remove_if_exists(&encrypted_path)?;
 
-        // Open the plaintext database (no key).
-        let plain_conn = Connection::open(path)?;
+        let result = (|| -> Result<()> {
+            crate::files::create_private_file(&encrypted_path)?;
+            let plain_conn = Connection::open(path)?;
+            // Bound, not spliced into the SQL: the path and the passphrase
+            // may contain quotes.
+            plain_conn.execute(
+                "ATTACH DATABASE ?1 AS encrypted KEY ?2",
+                rusqlite::params![target, passphrase],
+            )?;
+            plain_conn.execute_batch("SELECT sqlcipher_export('encrypted');")?;
+            plain_conn.execute_batch("DETACH DATABASE encrypted;")?;
+            // Closing checkpoints the plaintext WAL into the old file.
+            drop(plain_conn);
 
-        // Attach the new encrypted database.
-        plain_conn.execute_batch(&format!(
-            "ATTACH DATABASE '{}' AS encrypted KEY '{}';",
-            encrypted_path.display(),
-            passphrase.replace('\'', "''"),
-        ))?;
+            let check = Connection::open(&encrypted_path)?;
+            Self::apply_key(&check, passphrase)?;
+            drop(check);
+            Ok(())
+        })();
+        if let Err(e) = result {
+            let _ = fs::remove_file(&encrypted_path);
+            return Err(e);
+        }
 
-        // Export all data to the encrypted database.
-        plain_conn.execute_batch("SELECT sqlcipher_export('encrypted');")?;
-        plain_conn.execute_batch("DETACH DATABASE encrypted;")?;
-        drop(plain_conn);
-
-        // Replace the original file with the encrypted version.
+        // A plaintext WAL left beside the new file would be read as its own.
+        for suffix in ["-wal", "-shm"] {
+            let mut sidecar = path.as_os_str().to_owned();
+            sidecar.push(suffix);
+            remove_if_exists(Path::new(&sidecar))?;
+        }
         fs::rename(&encrypted_path, path)?;
-
-        // Clean up WAL/SHM files from the old plaintext database.
-        let wal = path.with_extension("db-wal");
-        let shm = path.with_extension("db-shm");
-        let _ = fs::remove_file(wal);
-        let _ = fs::remove_file(shm);
-
         Ok(())
     }
 
@@ -491,6 +522,14 @@ pub mod account_keys {
     pub const IS_PRIMARY_DEVICE: &str = "is_primary_device";
     pub const REGISTERED: &str = "registered";
     pub const VERIFICATION_SESSION_ID: &str = "verification_session_id";
+}
+
+/// Remove a file if it exists.
+fn remove_if_exists(path: &Path) -> std::io::Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
 }
 
 #[cfg(test)]
