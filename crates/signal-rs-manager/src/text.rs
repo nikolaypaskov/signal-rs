@@ -8,16 +8,9 @@
 //! [`sanitize_line`] removes them before the text is shown.
 
 /// The largest index no greater than `index` that is a character boundary
-/// of `s`. (`str::floor_char_boundary` needs a newer Rust than our minimum.)
+/// of `s`.
 pub fn floor_char_boundary(s: &str, index: usize) -> usize {
-    if index >= s.len() {
-        return s.len();
-    }
-    // A boundary is at most three bytes back.
-    (0..=index)
-        .rev()
-        .find(|&i| s.is_char_boundary(i))
-        .unwrap_or(0)
+    s.floor_char_boundary(index)
 }
 
 /// The longest prefix of `s` that is at most `max_bytes` bytes long and

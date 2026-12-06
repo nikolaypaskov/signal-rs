@@ -15,7 +15,7 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.93.1"
 license = "AGPL-3.0-only"
 description = "An experimental Signal messenger client written in Rust"
 repository = "https://github.com/nikolaypaskov/signal-rs"
@@ -102,10 +102,10 @@ rustls = { version = "0.23", features = ["aws_lc_rs"] }
 rustls-native-certs = "0.8"
 
 # libsignal (official Signal Protocol implementation)
-libsignal-protocol = { git = "https://github.com/signalapp/libsignal", tag = "v0.87.4" }
-zkgroup = { git = "https://github.com/signalapp/libsignal", tag = "v0.87.4" }
-usernames = { git = "https://github.com/signalapp/libsignal", tag = "v0.87.4" }
-libsignal-core = { git = "https://github.com/signalapp/libsignal", tag = "v0.87.4" }
+libsignal-protocol = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.1" }
+zkgroup = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.1" }
+usernames = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.1" }
+libsignal-core = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.1" }
 # rand 0.9 is required for libsignal interop (libsignal uses rand 0.9 internally)
 rand_09 = { package = "rand", version = "0.9" }
 
@@ -118,10 +118,6 @@ futures = "0.3"
 url = "2"
 qr2term = "0.3"
 unicode-width = "0.2"
-
-# Patch crates.io to use Signal's fork of curve25519-dalek (required by libsignal)
-[patch.crates-io]
-curve25519-dalek = { git = "https://github.com/signalapp/curve25519-dalek", tag = "signal-curve25519-4.1.3" }
 
 [profile.release]
 lto = true
