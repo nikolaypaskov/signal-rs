@@ -5,7 +5,7 @@
 //! tables at once, matching signal-cli's AccountDatabase schema version 28.
 
 /// The current schema version.
-pub const CURRENT_VERSION: u32 = 6;
+pub const CURRENT_VERSION: u32 = 7;
 
 /// All migrations, ordered by version number.
 ///
@@ -507,6 +507,27 @@ INSERT INTO message_fts(message_fts, rank) VALUES ('secure-delete', 1);
 
 -- Drop the words of messages deleted before now.
 INSERT INTO message_fts(message_fts) VALUES ('rebuild');
+"#,
+    ),
+    (
+        7,
+        r#"
+-- =========================================================================
+-- signal-rs-store schema v7
+-- The base keys a last-resort Kyber pre-key was used with.
+-- =========================================================================
+
+-- A last-resort Kyber pre-key is used for many sessions, but never twice
+-- with the same signed pre-key and base key: that would be a replayed
+-- pre-key message. libsignal's KyberPreKeyStore asks the store to refuse it.
+CREATE TABLE kyber_pre_key_base_key (
+    _id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id_type INTEGER NOT NULL,
+    kyber_key_id INTEGER NOT NULL,
+    signed_pre_key_id INTEGER NOT NULL,
+    base_key BLOB NOT NULL,
+    UNIQUE(account_id_type, kyber_key_id, signed_pre_key_id, base_key)
+) STRICT;
 "#,
     ),
 ];

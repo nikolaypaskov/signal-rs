@@ -106,6 +106,8 @@ libsignal-protocol = { git = "https://github.com/signalapp/libsignal", tag = "v0
 zkgroup = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.1" }
 usernames = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.1" }
 libsignal-core = { git = "https://github.com/signalapp/libsignal", tag = "v0.109.1" }
+# libsignal's store traits are declared with async-trait.
+async-trait = "0.1"
 # rand 0.9 is required for libsignal interop (libsignal uses rand 0.9 internally)
 rand_09 = { package = "rand", version = "0.9" }
 

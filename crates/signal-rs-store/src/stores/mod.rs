@@ -8,6 +8,7 @@ pub mod group_store;
 pub mod identity_store;
 pub mod identity_stores;
 pub mod kyber_pre_key_store;
+pub mod libsignal;
 pub mod message_store;
 pub mod pre_key_store;
 pub mod recipient_store;
