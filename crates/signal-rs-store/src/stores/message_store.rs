@@ -8,6 +8,21 @@ use crate::database::Database;
 use crate::error::{Result, StoreError};
 use crate::models::message::{CallLogEntry, Message, MessageType, Reaction, ReactionSummary};
 
+/// The FTS5 query for what a person typed: every word must appear, in any
+/// order, and the last one may be the start of a word ("hel" finds "hello").
+/// Each word is quoted, so punctuation and FTS5 syntax (`it's`, `e-mail`,
+/// `+359`, `AND`, `"`) are searched for as text. `None` if nothing in it can
+/// match: the index only holds letters and digits.
+fn fts_query(input: &str) -> Option<String> {
+    let words: Vec<_> = input
+        .split_whitespace()
+        .filter(|word| word.chars().any(char::is_alphanumeric))
+        .map(|word| format!("\"{}\"", word.replace('"', "\"\"")))
+        .collect();
+    // A `*` after the last phrase makes its last word a prefix.
+    (!words.is_empty()).then(|| format!("{}*", words.join(" ")))
+}
+
 /// A position in a thread, for loading the messages before it: see
 /// [`Database::get_messages_by_thread`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -383,21 +398,34 @@ impl Database {
         Ok(count)
     }
 
-    /// Search messages by body text using the FTS5 full-text index.
+    /// Search message bodies, best matches first, optionally in one thread.
     ///
-    /// The query supports FTS5 syntax (e.g. `"hello world"` for phrase,
-    /// `hello OR world` for disjunction). Simple words are matched as prefixes
-    /// when suffixed with `*`.
-    pub fn search_messages(&self, query: &str) -> Result<Vec<Message>> {
-        debug!(query, "searching messages");
+    /// The query is text, not FTS5 syntax: every word must appear and the
+    /// last may be the start of a word. Returns at most `limit` messages,
+    /// skipping the first `offset`.
+    pub fn search_messages(
+        &self,
+        query: &str,
+        thread_id: Option<i64>,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<Message>> {
+        debug!(query, ?thread_id, limit, offset, "searching messages");
+        let Some(fts_query) = fts_query(query) else {
+            return Ok(Vec::new());
+        };
         let mut stmt = self.conn().prepare(
             "SELECT m.* FROM message m
              JOIN message_fts ON message_fts.rowid = m._id
-             WHERE message_fts MATCH ?1
-             ORDER BY rank",
+             WHERE message_fts MATCH ?1 AND (?2 IS NULL OR m.thread_id = ?2)
+             ORDER BY rank, m._id
+             LIMIT ?3 OFFSET ?4",
         )?;
         let rows = stmt
-            .query_map([query], Message::from_row)?
+            .query_map(
+                rusqlite::params![fts_query, thread_id, limit, offset],
+                Message::from_row,
+            )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }
@@ -1133,10 +1161,10 @@ mod tests {
         )
         .unwrap();
 
-        let results = db.search_messages("world").unwrap();
+        let results = db.search_messages("world", None, 100, 0).unwrap();
         assert_eq!(results.len(), 2);
 
-        let results = db.search_messages("nonexistent").unwrap();
+        let results = db.search_messages("nonexistent", None, 100, 0).unwrap();
         assert!(results.is_empty());
     }
 
@@ -1803,14 +1831,14 @@ mod tests {
         )
         .unwrap();
 
-        let results = db.search_messages("world").unwrap();
+        let results = db.search_messages("world", None, 100, 0).unwrap();
         assert_eq!(results.len(), 2);
 
-        let results = db.search_messages("hello").unwrap();
+        let results = db.search_messages("hello", None, 100, 0).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].body.as_deref(), Some("hello world"));
 
-        let results = db.search_messages("nonexistent").unwrap();
+        let results = db.search_messages("nonexistent", None, 100, 0).unwrap();
         assert!(results.is_empty());
     }
 
@@ -1837,18 +1865,18 @@ mod tests {
             .unwrap();
 
         // Should find by original.
-        let results = db.search_messages("original").unwrap();
+        let results = db.search_messages("original", None, 100, 0).unwrap();
         assert_eq!(results.len(), 1);
 
         // Edit the message.
         db.update_message_body(mid, "edited content").unwrap();
 
         // Should no longer find by old body.
-        let results = db.search_messages("original").unwrap();
+        let results = db.search_messages("original", None, 100, 0).unwrap();
         assert!(results.is_empty());
 
         // Should find by new body.
-        let results = db.search_messages("edited").unwrap();
+        let results = db.search_messages("edited", None, 100, 0).unwrap();
         assert_eq!(results.len(), 1);
     }
 
@@ -1874,12 +1902,12 @@ mod tests {
             )
             .unwrap();
 
-        let results = db.search_messages("find").unwrap();
+        let results = db.search_messages("find", None, 100, 0).unwrap();
         assert_eq!(results.len(), 1);
 
         db.delete_message(mid).unwrap();
 
-        let results = db.search_messages("find").unwrap();
+        let results = db.search_messages("find", None, 100, 0).unwrap();
         assert!(results.is_empty());
     }
 }

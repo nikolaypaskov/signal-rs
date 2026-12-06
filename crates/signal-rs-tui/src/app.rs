@@ -1187,9 +1187,9 @@ impl App {
             if let Some(db) = &self.database
                 && query.len() >= 2
             {
-                match db.search_messages(&query) {
+                match db.search_messages(&query, None, 20, 0) {
                     Ok(messages) => {
-                        for msg in messages.iter().take(20) {
+                        for msg in &messages {
                             // Find the conversation name for this thread.
                             let conv_name = self
                                 .state

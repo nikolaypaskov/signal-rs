@@ -63,7 +63,7 @@ fn count(db: &Database, sql: &str) -> i64 {
 }
 
 fn search_ids(db: &Database, query: &str) -> Vec<i64> {
-    ids(&db.search_messages(query).unwrap())
+    ids(&db.search_messages(query, None, 100, 0).unwrap())
 }
 
 fn upgrade_and_check(version: u32) {

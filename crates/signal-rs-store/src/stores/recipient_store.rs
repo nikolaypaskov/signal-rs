@@ -293,15 +293,20 @@ impl Database {
     /// Search recipients by matching against name, number, and username fields.
     pub fn search_recipients(&self, query: &str) -> Result<Vec<Recipient>> {
         debug!(query, "searching recipients");
-        let pattern = format!("%{query}%");
+        // `%` and `_` in the query are text, not wildcards.
+        let escaped = query
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let pattern = format!("%{escaped}%");
         let mut stmt = self.conn().prepare(
             "SELECT * FROM recipient
-             WHERE given_name LIKE ?1
-                OR family_name LIKE ?1
-                OR number LIKE ?1
-                OR username LIKE ?1
-                OR profile_given_name LIKE ?1
-                OR profile_family_name LIKE ?1
+             WHERE given_name LIKE ?1 ESCAPE '\\'
+                OR family_name LIKE ?1 ESCAPE '\\'
+                OR number LIKE ?1 ESCAPE '\\'
+                OR username LIKE ?1 ESCAPE '\\'
+                OR profile_given_name LIKE ?1 ESCAPE '\\'
+                OR profile_family_name LIKE ?1 ESCAPE '\\'
              ORDER BY _id",
         )?;
         let rows = stmt
