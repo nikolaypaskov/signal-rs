@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 /// A recipient record from the `recipient` table.
 ///
 /// Represents a Signal contact with their profile data and conversation settings.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Recipient {
     /// Primary key.
     pub id: i64,
@@ -86,6 +86,70 @@ pub struct Recipient {
     pub profile_unidentified_access_mode: Option<String>,
     /// Profile capabilities (JSON string).
     pub profile_capabilities: Option<String>,
+}
+
+/// Secrets show as `<redacted>`.
+impl std::fmt::Debug for Recipient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const REDACTED: &str = "<redacted>";
+        f.debug_struct("Recipient")
+            .field("id", &self.id)
+            .field("storage_id", &self.storage_id)
+            .field(
+                "storage_record",
+                &self.storage_record.as_ref().map(|_| REDACTED),
+            )
+            .field("number", &self.number)
+            .field("username", &self.username)
+            .field("aci", &self.aci)
+            .field("pni", &self.pni)
+            .field("unregistered_timestamp", &self.unregistered_timestamp)
+            .field("profile_key", &self.profile_key.as_ref().map(|_| REDACTED))
+            .field(
+                "profile_key_credential",
+                &self.profile_key_credential.as_ref().map(|_| REDACTED),
+            )
+            .field("given_name", &self.given_name)
+            .field("family_name", &self.family_name)
+            .field("nick_name", &self.nick_name)
+            .field("color", &self.color)
+            .field("expiration_time", &self.expiration_time)
+            .field("mute_until", &self.mute_until)
+            .field("blocked", &self.blocked)
+            .field("archived", &self.archived)
+            .field("profile_sharing", &self.profile_sharing)
+            .field("hide_story", &self.hide_story)
+            .field("hidden", &self.hidden)
+            .field("needs_pni_signature", &self.needs_pni_signature)
+            .field("discoverable", &self.discoverable)
+            .field("nick_name_given_name", &self.nick_name_given_name)
+            .field("nick_name_family_name", &self.nick_name_family_name)
+            .field("note", &self.note)
+            .field(
+                "profile_phone_number_sharing",
+                &self.profile_phone_number_sharing,
+            )
+            .field("expiration_time_version", &self.expiration_time_version)
+            .field(
+                "profile_last_update_timestamp",
+                &self.profile_last_update_timestamp,
+            )
+            .field("profile_given_name", &self.profile_given_name)
+            .field("profile_family_name", &self.profile_family_name)
+            .field("profile_about", &self.profile_about)
+            .field("profile_about_emoji", &self.profile_about_emoji)
+            .field("profile_avatar_url_path", &self.profile_avatar_url_path)
+            .field(
+                "profile_mobile_coin_address",
+                &self.profile_mobile_coin_address,
+            )
+            .field(
+                "profile_unidentified_access_mode",
+                &self.profile_unidentified_access_mode,
+            )
+            .field("profile_capabilities", &self.profile_capabilities)
+            .finish()
+    }
 }
 
 impl Recipient {

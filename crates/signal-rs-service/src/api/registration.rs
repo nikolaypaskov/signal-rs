@@ -22,7 +22,7 @@ pub enum VerificationTransport {
 }
 
 /// Account attributes sent during registration.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountAttributes {
     /// Whether this device will poll for messages via WebSocket (no push tokens).
@@ -51,6 +51,40 @@ pub struct AccountAttributes {
     /// Recovery password.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recovery_password: Option<String>,
+}
+
+/// Secrets show as `<redacted>`.
+impl std::fmt::Debug for AccountAttributes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const REDACTED: &str = "<redacted>";
+        f.debug_struct("AccountAttributes")
+            .field("fetches_messages", &self.fetches_messages)
+            .field("registration_id", &self.registration_id)
+            .field("pni_registration_id", &self.pni_registration_id)
+            .field("name", &self.name)
+            .field("capabilities", &self.capabilities)
+            .field(
+                "discoverable_by_phone_number",
+                &self.discoverable_by_phone_number,
+            )
+            .field(
+                "unidentified_access_key",
+                &self.unidentified_access_key.as_ref().map(|_| REDACTED),
+            )
+            .field(
+                "unrestricted_unidentified_access",
+                &self.unrestricted_unidentified_access,
+            )
+            .field(
+                "registration_lock",
+                &self.registration_lock.as_ref().map(|_| REDACTED),
+            )
+            .field(
+                "recovery_password",
+                &self.recovery_password.as_ref().map(|_| REDACTED),
+            )
+            .finish()
+    }
 }
 
 fn default_true() -> bool {

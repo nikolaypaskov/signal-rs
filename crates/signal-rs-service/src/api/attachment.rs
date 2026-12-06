@@ -82,11 +82,8 @@ impl<'a> AttachmentApi<'a> {
     /// Uses a single PUT request to the presigned URL.
     /// The data should already be encrypted with the attachment key.
     pub async fn upload(&self, form: &AttachmentUploadForm, data: &[u8]) -> Result<()> {
-        debug!(
-            url = %form.signed_upload_location,
-            size = data.len(),
-            "uploading attachment"
-        );
+        // Not the signed URL: it grants upload access.
+        debug!(cdn = form.cdn, size = data.len(), "uploading attachment");
         self.http
             .put_bytes(
                 &form.signed_upload_location,
@@ -133,11 +130,8 @@ impl<'a> AttachmentApi<'a> {
         form: &AttachmentUploadForm,
         data: &[u8],
     ) -> Result<String> {
-        debug!(
-            url = %form.signed_upload_location,
-            size = data.len(),
-            "uploading sticker pack"
-        );
+        // Not the signed URL: it grants upload access.
+        debug!(cdn = form.cdn, size = data.len(), "uploading sticker pack");
         self.http
             .put_bytes(
                 &form.signed_upload_location,

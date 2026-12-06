@@ -26,7 +26,7 @@ pub enum SignalContent {
 }
 
 /// A data message with parsed fields.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct DataContent {
     /// The message body text.
     pub body: Option<String>,
@@ -57,6 +57,29 @@ pub struct DataContent {
     /// The sender's profile key (32 bytes). Included so the recipient can
     /// fetch the sender's profile (name, avatar, etc.).
     pub profile_key: Option<Vec<u8>>,
+}
+
+/// Secrets show as `<redacted>`.
+impl std::fmt::Debug for DataContent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const REDACTED: &str = "<redacted>";
+        f.debug_struct("DataContent")
+            .field("body", &self.body)
+            .field("attachments", &self.attachments)
+            .field("group_id", &self.group_id)
+            .field("quote", &self.quote)
+            .field("reaction", &self.reaction)
+            .field("sticker", &self.sticker)
+            .field("contacts", &self.contacts)
+            .field("previews", &self.previews)
+            .field("mentions", &self.mentions)
+            .field("expire_timer", &self.expire_timer)
+            .field("is_expiration_update", &self.is_expiration_update)
+            .field("is_view_once", &self.is_view_once)
+            .field("timestamp", &self.timestamp)
+            .field("profile_key", &self.profile_key.as_ref().map(|_| REDACTED))
+            .finish()
+    }
 }
 
 /// Metadata about an attachment.

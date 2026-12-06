@@ -1139,11 +1139,6 @@ impl SignalManager for ManagerImpl {
             pni_pq_last_resort_pre_key: build_reg_kyber_pre_key(&pni_kyber_pre_key),
         };
 
-        // Log the request body for debugging
-        if let Ok(json) = serde_json::to_string_pretty(&finish_request) {
-            debug!("finish link request body:\n{json}");
-        }
-
         // Use temporary credentials to complete linking
         let aci_uuid = Uuid::parse_str(&aci)
             .map_err(|e| ManagerError::Other(format!("invalid ACI UUID: {e}")))?;
@@ -3207,7 +3202,12 @@ impl SignalManager for ManagerImpl {
         attachment_path: Option<&str>,
         allow_replies: bool,
     ) -> Result<()> {
-        info!(?body, ?attachment_path, allow_replies, "sending story");
+        info!(
+            body_len = body.map(str::len),
+            has_attachment = attachment_path.is_some(),
+            allow_replies,
+            "sending story"
+        );
 
         let story = StoryContent {
             body: body.map(|s| s.to_string()),

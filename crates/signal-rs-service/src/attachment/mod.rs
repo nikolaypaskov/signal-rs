@@ -31,10 +31,20 @@ const ZERO_IV: [u8; 16] = [0u8; 16];
 const MAC_LEN: usize = 32;
 
 /// An attachment key containing the AES and HMAC components.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct AttachmentKey {
     /// The combined 64-byte key (32 AES + 32 HMAC).
     pub combined: Vec<u8>,
+}
+
+/// Secrets show as `<redacted>`.
+impl std::fmt::Debug for AttachmentKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const REDACTED: &str = "<redacted>";
+        f.debug_struct("AttachmentKey")
+            .field("combined", &REDACTED)
+            .finish()
+    }
 }
 
 impl AttachmentKey {

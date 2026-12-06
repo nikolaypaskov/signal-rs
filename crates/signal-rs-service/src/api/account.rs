@@ -123,7 +123,7 @@ pub struct ChangeNumberResponse {
 }
 
 /// Request body for completing a phone number change.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FinishChangeNumberRequest {
     /// The new phone number.
@@ -137,6 +137,22 @@ pub struct FinishChangeNumberRequest {
     pub registration_lock: Option<String>,
 }
 
+/// Secrets show as `<redacted>`.
+impl std::fmt::Debug for FinishChangeNumberRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const REDACTED: &str = "<redacted>";
+        f.debug_struct("FinishChangeNumberRequest")
+            .field("number", &self.number)
+            .field("code", &REDACTED)
+            .field("pni_identity_key", &self.pni_identity_key)
+            .field(
+                "registration_lock",
+                &self.registration_lock.as_ref().map(|_| REDACTED),
+            )
+            .finish()
+    }
+}
+
 /// Request body for updating a linked device's name.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -146,7 +162,7 @@ pub struct UpdateDeviceNameRequest {
 }
 
 /// Request body for submitting a rate limit challenge.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubmitRateLimitChallengeRequest {
     /// The challenge type (always "captcha" for CAPTCHA challenges).
@@ -155,6 +171,18 @@ pub struct SubmitRateLimitChallengeRequest {
     pub token: String,
     /// The CAPTCHA solution token.
     pub captcha: String,
+}
+
+/// Secrets show as `<redacted>`.
+impl std::fmt::Debug for SubmitRateLimitChallengeRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const REDACTED: &str = "<redacted>";
+        f.debug_struct("SubmitRateLimitChallengeRequest")
+            .field("type", &self.r#type)
+            .field("token", &REDACTED)
+            .field("captcha", &REDACTED)
+            .finish()
+    }
 }
 
 /// API client for account management endpoints.

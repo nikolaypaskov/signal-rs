@@ -204,7 +204,7 @@ async fn run(cli: Cli) -> Result<()> {
                     }
                 };
 
-                info!(text = %text, "received message from owner");
+                info!(len = text.len(), "received message from owner");
 
                 // Send read receipt
                 if let Err(e) = manager

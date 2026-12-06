@@ -27,7 +27,6 @@ use crate::net::http::HttpClient;
 use crate::net::websocket::SignalWebSocket;
 
 /// Decoded provisioning message containing account details from the primary device.
-#[derive(Debug)]
 pub struct DecryptedProvisionMessage {
     /// ACI identity key pair (public bytes).
     pub aci_identity_key_public: Vec<u8>,
@@ -54,6 +53,33 @@ pub struct DecryptedProvisionMessage {
     /// The Account Entropy Pool (64-char alphanumeric string).
     /// If present, the master key should be derived from this.
     pub account_entropy_pool: Option<String>,
+}
+
+/// Secrets show as `<redacted>`.
+impl std::fmt::Debug for DecryptedProvisionMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const REDACTED: &str = "<redacted>";
+        f.debug_struct("DecryptedProvisionMessage")
+            .field("aci_identity_key_public", &self.aci_identity_key_public)
+            .field("aci_identity_key_private", &REDACTED)
+            .field("pni_identity_key_public", &self.pni_identity_key_public)
+            .field("pni_identity_key_private", &REDACTED)
+            .field("aci", &self.aci)
+            .field("pni", &self.pni)
+            .field("number", &self.number)
+            .field(
+                "provisioning_code",
+                &self.provisioning_code.as_ref().map(|_| REDACTED),
+            )
+            .field("profile_key", &self.profile_key.as_ref().map(|_| REDACTED))
+            .field("read_receipts", &self.read_receipts)
+            .field("master_key", &self.master_key.as_ref().map(|_| REDACTED))
+            .field(
+                "account_entropy_pool",
+                &self.account_entropy_pool.as_ref().map(|_| REDACTED),
+            )
+            .finish()
+    }
 }
 
 impl From<ProvisionMessage> for DecryptedProvisionMessage {
@@ -88,7 +114,7 @@ pub struct FinishDeviceLinkResponse {
 }
 
 /// Request body for finishing device linking.
-#[derive(Debug, Serialize)]
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FinishDeviceLinkRequest {
     /// The provisioning code from the primary device.
@@ -103,6 +129,27 @@ pub struct FinishDeviceLinkRequest {
     pub aci_pq_last_resort_pre_key: super::registration::RegistrationKyberPreKey,
     /// PNI last-resort Kyber pre-key.
     pub pni_pq_last_resort_pre_key: super::registration::RegistrationKyberPreKey,
+}
+
+/// Secrets show as `<redacted>`.
+impl std::fmt::Debug for FinishDeviceLinkRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const REDACTED: &str = "<redacted>";
+        f.debug_struct("FinishDeviceLinkRequest")
+            .field("verification_code", &REDACTED)
+            .field("account_attributes", &self.account_attributes)
+            .field("aci_signed_pre_key", &self.aci_signed_pre_key)
+            .field("pni_signed_pre_key", &self.pni_signed_pre_key)
+            .field(
+                "aci_pq_last_resort_pre_key",
+                &self.aci_pq_last_resort_pre_key,
+            )
+            .field(
+                "pni_pq_last_resort_pre_key",
+                &self.pni_pq_last_resort_pre_key,
+            )
+            .finish()
+    }
 }
 
 /// API client for device provisioning (linking).

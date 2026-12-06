@@ -395,7 +395,7 @@ async fn receiver_loop(
                                         let (thread_id, partner_name) = match resolved {
                                             Some((tid, name)) => (tid, name),
                                             None => {
-                                                tracing::debug!(?msg, "no thread found for incoming message");
+                                                tracing::debug!(timestamp = msg.timestamp, "no thread found for incoming message");
                                                 continue;
                                             }
                                         };

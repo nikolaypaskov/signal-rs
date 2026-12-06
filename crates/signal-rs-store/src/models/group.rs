@@ -4,7 +4,7 @@ use rusqlite::Row;
 use serde::{Deserialize, Serialize};
 
 /// A group V2 record from the `group_v2` table.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct GroupV2 {
     /// Primary key.
     pub id: i64,
@@ -28,6 +28,32 @@ pub struct GroupV2 {
     pub profile_sharing: bool,
     /// Endorsement expiration timestamp.
     pub endorsement_expiration_time: i64,
+}
+
+/// Secrets show as `<redacted>`.
+impl std::fmt::Debug for GroupV2 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const REDACTED: &str = "<redacted>";
+        f.debug_struct("GroupV2")
+            .field("id", &self.id)
+            .field("group_id", &self.group_id)
+            .field("master_key", &REDACTED)
+            .field("group_data", &self.group_data)
+            .field("distribution_id", &self.distribution_id)
+            .field("blocked", &self.blocked)
+            .field("permission_denied", &self.permission_denied)
+            .field("storage_id", &self.storage_id)
+            .field(
+                "storage_record",
+                &self.storage_record.as_ref().map(|_| REDACTED),
+            )
+            .field("profile_sharing", &self.profile_sharing)
+            .field(
+                "endorsement_expiration_time",
+                &self.endorsement_expiration_time,
+            )
+            .finish()
+    }
 }
 
 impl GroupV2 {
