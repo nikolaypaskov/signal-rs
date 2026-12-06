@@ -520,10 +520,22 @@ impl FakeSocket {
                     }
                     return Some(message);
                 }
-                Ok(Message::Close(_)) | Err(_) => return None,
+                Ok(Message::Close(_)) => {
+                    self.answer_close().await;
+                    return None;
+                }
+                Err(_) => return None,
                 Ok(_) => continue,
             }
         }
+    }
+
+    /// Send the close frame that answers the client's, as the server does
+    /// at once; the client waits for it before dropping the connection.
+    async fn answer_close(&mut self) {
+        // The reply is queued when the client's close frame is read, and
+        // sent on the next write.
+        let _ = self.stream.flush().await;
     }
 
     /// The response the client sent to request `id`, skipping anything else.
@@ -563,7 +575,11 @@ impl FakeSocket {
         loop {
             match tokio::time::timeout_at(deadline, self.stream.next()).await {
                 Err(_) => return false,
-                Ok(None) | Ok(Some(Err(_))) | Ok(Some(Ok(Message::Close(_)))) => return true,
+                Ok(Some(Ok(Message::Close(_)))) => {
+                    self.answer_close().await;
+                    return true;
+                }
+                Ok(None) | Ok(Some(Err(_))) => return true,
                 Ok(Some(Ok(_))) => continue,
             }
         }

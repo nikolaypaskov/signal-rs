@@ -451,12 +451,16 @@ impl SignalWebSocket {
     }
 
     /// Close the connection: send a close frame, stop reconnecting, and
-    /// wait (up to five seconds) for the background task to finish.
+    /// wait for the server's close frame (up to five seconds) and for the
+    /// background task to finish.
     pub async fn close(&self) -> Result<()> {
         self.close.send_replace(true);
         let mut state = self.state.clone();
         let closed = state.wait_for(|s| *s == WebSocketState::Disconnected);
-        if tokio::time::timeout(CLOSE_TIMEOUT, closed).await.is_err() {
+        // The task gives up on the server after CLOSE_TIMEOUT; this is the
+        // backstop.
+        let backstop = CLOSE_TIMEOUT + std::time::Duration::from_secs(1);
+        if tokio::time::timeout(backstop, closed).await.is_err() {
             self.task.abort();
         }
         Ok(())
@@ -517,9 +521,18 @@ impl Driver {
                         reason: "".into(),
                     };
                     queued.push(WsMessage::Close(Some(goodbye)));
+                    // The close handshake: after our close frame, read until
+                    // the server's. Dropping a connection with unread data
+                    // in it resets it, and the reset can discard what the
+                    // server has not read yet, such as those frames.
                     let _ = tokio::time::timeout(CLOSE_TIMEOUT, async {
                         for message in queued {
                             write.send(message).await?;
+                        }
+                        while let Some(frame) = read.next().await {
+                            if let WsMessage::Close(_) = frame? {
+                                break;
+                            }
                         }
                         Ok::<_, tokio_tungstenite::tungstenite::Error>(())
                     })
