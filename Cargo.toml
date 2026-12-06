@@ -90,7 +90,7 @@ curve25519-dalek = "4"
 hkdf = "0.12"
 sha2 = "0.10"
 aes = "0.8"
-cbc = { version = "0.1", features = ["alloc"] }
+cbc = { version = "0.2", features = ["alloc"] }
 ctr = "0.9"
 hmac = "0.12"
 aes-gcm = "0.10"
