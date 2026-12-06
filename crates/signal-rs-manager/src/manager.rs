@@ -38,6 +38,8 @@ use crate::error::{ManagerError, Result};
 use crate::types::{Device, Group, Identity, Message, RecipientIdentifier, SendResult};
 
 #[cfg(test)]
+mod initial_pre_key_tests;
+#[cfg(test)]
 mod registration_id_tests;
 #[cfg(test)]
 mod unit_of_work_tests;
@@ -599,6 +601,33 @@ impl ManagerImpl {
         }
     }
 
+    /// Save the signed and Kyber pre-keys generated at registration or
+    /// linking, each under the identity it was generated for. The server
+    /// gets both sets; without the PNI's, a first message addressed to the
+    /// phone number could not be decrypted.
+    fn save_initial_pre_keys(
+        &self,
+        aci: (
+            &signal_rs_protocol::SignedPreKeyRecord,
+            &signal_rs_protocol::KyberPreKeyRecord,
+        ),
+        pni: (
+            &signal_rs_protocol::SignedPreKeyRecord,
+            &signal_rs_protocol::KyberPreKeyRecord,
+        ),
+    ) -> Result<()> {
+        for (kind, (signed, kyber)) in [(ServiceIdKind::Aci, aci), (ServiceIdKind::Pni, pni)] {
+            let stores = self.context.store.for_identity(kind);
+            stores.save_signed_pre_key(signed.id, signed).map_err(|e| {
+                ManagerError::Other(format!("failed to save {kind:?} signed pre-key: {e}"))
+            })?;
+            stores.save_kyber_pre_key(kyber.id, kyber).map_err(|e| {
+                ManagerError::Other(format!("failed to save {kind:?} kyber pre-key: {e}"))
+            })?;
+        }
+        Ok(())
+    }
+
     /// Store the local registration ids of the ACI and the PNI, through the
     /// store's typed accessor (the protocol store reads them as integers).
     fn save_registration_ids(&self, aci: u32, pni: u32) -> Result<()> {
@@ -972,14 +1001,10 @@ impl SignalManager for ManagerImpl {
                 .delete_kv(account_keys::VERIFICATION_SESSION_ID)?;
 
             // Save the pre-keys we generated above to the local store.
-            self.context
-                .store
-                .save_signed_pre_key(aci_signed_pre_key.id, &aci_signed_pre_key)
-                .map_err(|e| ManagerError::Other(format!("failed to save signed pre-key: {e}")))?;
-            self.context
-                .store
-                .save_kyber_pre_key(aci_kyber_pre_key.id, &aci_kyber_pre_key)
-                .map_err(|e| ManagerError::Other(format!("failed to save kyber pre-key: {e}")))?;
+            self.save_initial_pre_keys(
+                (&aci_signed_pre_key, &aci_kyber_pre_key),
+                (&pni_signed_pre_key, &pni_kyber_pre_key),
+            )?;
 
             // Set the next-ID counters so subsequent generate_and_upload_pre_keys
             // calls don't collide with ID 1.
@@ -1227,14 +1252,10 @@ impl SignalManager for ManagerImpl {
 
             // Save the pre-keys we generated above to the local store so they
             // can be found when decrypting incoming pre-key messages.
-            self.context
-                .store
-                .save_signed_pre_key(aci_signed_pre_key.id, &aci_signed_pre_key)
-                .map_err(|e| ManagerError::Other(format!("failed to save signed pre-key: {e}")))?;
-            self.context
-                .store
-                .save_kyber_pre_key(aci_kyber_pre_key.id, &aci_kyber_pre_key)
-                .map_err(|e| ManagerError::Other(format!("failed to save kyber pre-key: {e}")))?;
+            self.save_initial_pre_keys(
+                (&aci_signed_pre_key, &aci_kyber_pre_key),
+                (&pni_signed_pre_key, &pni_kyber_pre_key),
+            )?;
 
             // Set the next-ID counters so the post-link generate_and_upload_pre_keys
             // call doesn't collide with ID 1.

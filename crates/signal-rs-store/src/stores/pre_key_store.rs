@@ -6,11 +6,10 @@ use signal_rs_protocol::{PreKeyId, PreKeyRecord, ProtocolError};
 use tracing::debug;
 
 use crate::database::Database;
+use crate::stores::identity_stores::IdentityStores;
+use signal_rs_protocol::ServiceIdKind;
 
-/// Default account ID type (ACI = 0).
-const ACCOUNT_ID_TYPE_ACI: i64 = 0;
-
-impl signal_rs_protocol::stores::PreKeyStore for Database {
+impl signal_rs_protocol::stores::PreKeyStore for IdentityStores<'_> {
     fn get_pre_key(&self, id: PreKeyId) -> Result<PreKeyRecord, ProtocolError> {
         debug!(key_id = id.0, "loading pre-key");
         let (public_key, private_key): (Vec<u8>, Vec<u8>) = self
@@ -18,7 +17,7 @@ impl signal_rs_protocol::stores::PreKeyStore for Database {
             .query_row(
                 "SELECT public_key, private_key FROM pre_key
                  WHERE account_id_type = ?1 AND key_id = ?2",
-                rusqlite::params![ACCOUNT_ID_TYPE_ACI, id.0 as i64],
+                rusqlite::params![self.account_id_type(), id.0 as i64],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .map_err(|e| {
@@ -42,7 +41,7 @@ impl signal_rs_protocol::stores::PreKeyStore for Database {
                      public_key = excluded.public_key,
                      private_key = excluded.private_key",
                 rusqlite::params![
-                    ACCOUNT_ID_TYPE_ACI,
+                    self.account_id_type(),
                     id.0 as i64,
                     record.public_key,
                     record.private_key,
@@ -59,7 +58,7 @@ impl signal_rs_protocol::stores::PreKeyStore for Database {
         self.conn()
             .execute(
                 "DELETE FROM pre_key WHERE account_id_type = ?1 AND key_id = ?2",
-                rusqlite::params![ACCOUNT_ID_TYPE_ACI, id.0 as i64],
+                rusqlite::params![self.account_id_type(), id.0 as i64],
             )
             .map_err(|e| {
                 ProtocolError::StorageError(format!("failed to remove pre-key {id}: {e}"))
@@ -68,35 +67,23 @@ impl signal_rs_protocol::stores::PreKeyStore for Database {
     }
 }
 
-impl Database {
-    /// Save a pre-key with a specific account ID type (0 = ACI, 1 = PNI).
-    pub fn save_pre_key_for_account(
-        &self,
-        account_id_type: i64,
-        id: PreKeyId,
-        record: &PreKeyRecord,
-    ) -> crate::error::Result<()> {
-        debug!(
-            account_id_type,
-            key_id = id.0,
-            "saving pre-key for account type"
-        );
-        self.conn().execute(
-            "INSERT INTO pre_key (account_id_type, key_id, public_key, private_key)
-             VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(account_id_type, key_id) DO UPDATE SET
-                 public_key = excluded.public_key,
-                 private_key = excluded.private_key",
-            rusqlite::params![
-                account_id_type,
-                id.0 as i64,
-                record.public_key,
-                record.private_key
-            ],
-        )?;
-        Ok(())
+/// The ACI's stores; [`Database::for_identity`] gives the PNI's.
+impl signal_rs_protocol::stores::PreKeyStore for Database {
+    fn get_pre_key(&self, id: PreKeyId) -> Result<PreKeyRecord, ProtocolError> {
+        self.for_identity(ServiceIdKind::Aci).get_pre_key(id)
     }
 
+    fn save_pre_key(&self, id: PreKeyId, record: &PreKeyRecord) -> Result<(), ProtocolError> {
+        self.for_identity(ServiceIdKind::Aci)
+            .save_pre_key(id, record)
+    }
+
+    fn remove_pre_key(&self, id: PreKeyId) -> Result<(), ProtocolError> {
+        self.for_identity(ServiceIdKind::Aci).remove_pre_key(id)
+    }
+}
+
+impl Database {
     /// Mark a pre-key as stale.
     pub fn mark_pre_key_stale(
         &self,
