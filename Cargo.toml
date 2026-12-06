@@ -108,7 +108,7 @@ libsignal-core = { git = "https://github.com/signalapp/libsignal", tag = "v0.87.
 rand_09 = { package = "rand", version = "0.9" }
 
 # Password input
-rpassword = "5"
+rpassword = "7"
 
 # Misc
 bytes = "1"

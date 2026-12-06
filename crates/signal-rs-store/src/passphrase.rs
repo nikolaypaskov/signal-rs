@@ -19,15 +19,15 @@ pub fn resolve_passphrase(cli_value: Option<&str>) -> io::Result<String> {
         return Ok(val);
     }
 
-    rpassword::read_password_from_tty(Some("Database passphrase: "))
+    rpassword::prompt_password("Database passphrase: ")
 }
 
 /// Prompt for a new passphrase with confirmation (for register/link).
 ///
 /// Returns an error if the two entries do not match.
 pub fn prompt_new_passphrase() -> io::Result<String> {
-    let p1 = rpassword::read_password_from_tty(Some("New database passphrase: "))?;
-    let p2 = rpassword::read_password_from_tty(Some("Confirm database passphrase: "))?;
+    let p1 = rpassword::prompt_password("New database passphrase: ")?;
+    let p2 = rpassword::prompt_password("Confirm database passphrase: ")?;
 
     if p1 != p2 {
         return Err(io::Error::new(
