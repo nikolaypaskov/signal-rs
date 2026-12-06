@@ -1,0 +1,27 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    # Each pull request runs CI on the development laptop; group the routine
+    # updates into one.
+    groups:
+      cargo-minor-and-patch:
+        update-types: [minor, patch]
+    # libsignal and Signal's curve25519-dalek fork change together, and an
+    # upgrade needs protocol work and review. Upgrade them deliberately.
+    ignore:
+      - dependency-name: libsignal-protocol
+      - dependency-name: libsignal-core
+      - dependency-name: zkgroup
+      - dependency-name: usernames
+      - dependency-name: curve25519-dalek
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
