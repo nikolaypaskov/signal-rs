@@ -7,6 +7,7 @@
 
 pub mod database;
 pub mod error;
+pub mod lock;
 pub mod migrations;
 pub mod models;
 pub mod passphrase;
@@ -14,3 +15,4 @@ pub mod stores;
 
 pub use database::Database;
 pub use error::StoreError;
+pub use lock::InstanceLock;

@@ -2,14 +2,14 @@ use color_eyre::Result;
 
 use signal_rs_manager::manager::SignalManager;
 
-use super::{GlobalOpts, load_manager};
+use super::{GlobalOpts, load_manager_read_only};
 use crate::output;
 
 #[derive(clap::Args)]
 pub struct ListDevicesArgs {}
 
 pub async fn execute(_args: ListDevicesArgs, global: &GlobalOpts) -> Result<()> {
-    let manager = load_manager(
+    let manager = load_manager_read_only(
         global.account.as_deref(),
         global.config.as_deref(),
         global.db_passphrase.as_deref(),

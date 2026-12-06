@@ -82,10 +82,34 @@ pub fn data_dir() -> PathBuf {
 /// Load a ManagerImpl for the given account.
 ///
 /// Opens the database, loads credentials, and creates an authenticated manager context.
+/// Takes the account's instance lock: this fails if another signal-rs process
+/// (the daemon, the TUI, the bridge, another command) is using the account.
 pub fn load_manager(
     account: Option<&str>,
     config_dir: Option<&str>,
     db_passphrase: Option<&str>,
+) -> color_eyre::Result<ManagerImpl> {
+    load_manager_with(account, config_dir, db_passphrase, Database::open_exclusive)
+}
+
+/// Load a ManagerImpl for a command that only reads.
+///
+/// Does not take the account's instance lock, so it works beside a running
+/// daemon, TUI or bridge. Use it only for commands that neither connect the
+/// WebSocket nor change protocol state.
+pub fn load_manager_read_only(
+    account: Option<&str>,
+    config_dir: Option<&str>,
+    db_passphrase: Option<&str>,
+) -> color_eyre::Result<ManagerImpl> {
+    load_manager_with(account, config_dir, db_passphrase, Database::open)
+}
+
+fn load_manager_with(
+    account: Option<&str>,
+    config_dir: Option<&str>,
+    db_passphrase: Option<&str>,
+    open: fn(&std::path::Path, &str) -> signal_rs_store::error::Result<Database>,
 ) -> color_eyre::Result<ManagerImpl> {
     let dir = config_dir.map(PathBuf::from).unwrap_or_else(data_dir);
 
@@ -108,8 +132,7 @@ pub fn load_manager(
 
     let passphrase = resolve_or_migrate_passphrase(&db_path, db_passphrase)?;
 
-    let store =
-        Database::open(&db_path, &passphrase).map_err(|e| eyre!("failed to open database: {e}"))?;
+    let store = open(&db_path, &passphrase).map_err(|e| eyre!("failed to open database: {e}"))?;
 
     // Load credentials from the database to create an authenticated context
     let uuid_str = store
@@ -171,7 +194,9 @@ fn find_default_db(dir: &std::path::Path) -> color_eyre::Result<PathBuf> {
 
 /// Load just the database (without a full authenticated manager).
 ///
-/// Useful for local-only operations like search and status.
+/// Useful for local-only operations like search and status. It does not take
+/// the account's instance lock, so it works beside a running daemon, TUI or
+/// bridge; do not use it to change protocol state.
 pub fn load_database(
     account: Option<&str>,
     config_dir: Option<&str>,
@@ -324,5 +349,37 @@ pub async fn dispatch(cli: crate::cli::Cli) -> color_eyre::Result<()> {
             Ok(())
         }
         Command::Version => version::execute().await,
+    }
+}
+
+#[cfg(test)]
+mod instance_lock_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_writer_is_refused_while_the_lock_is_held_but_readers_are_not() {
+        let dir = std::env::temp_dir().join(format!("signal-rs-cli-lock-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("15550100.db");
+        drop(Database::open(&db_path, "passphrase").unwrap());
+        let (account, config) = (Some("+15550100"), dir.to_str());
+
+        // Another process (here, another holder) is using the account.
+        let held = signal_rs_store::InstanceLock::acquire(&db_path).unwrap();
+        let error = load_manager(account, config, Some("passphrase"))
+            .err()
+            .expect("a second writer was allowed");
+        assert!(
+            error
+                .to_string()
+                .contains("another signal-rs process is using this account"),
+            "{error}"
+        );
+        assert!(load_manager_read_only(account, config, Some("passphrase")).is_ok());
+        assert!(load_database(account, config, Some("passphrase")).is_ok());
+
+        drop(held);
+        assert!(load_manager(account, config, Some("passphrase")).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
