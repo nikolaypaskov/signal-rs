@@ -37,6 +37,9 @@ use crate::context::Context;
 use crate::error::{ManagerError, Result};
 use crate::types::{Device, Group, Identity, Message, RecipientIdentifier, SendResult};
 
+#[cfg(test)]
+mod unit_of_work_tests;
+
 // ---------------------------------------------------------------------------
 // SignalManager trait
 // ---------------------------------------------------------------------------
@@ -3784,8 +3787,38 @@ impl ManagerImpl {
     /// If `is_pre_key_session` is true, the ciphertext is wrapped in
     /// PreKeySignalMessage format (wire type 3). Otherwise it's a plain
     /// SignalMessage (wire type 1).
+    ///
+    /// Loading the session, advancing its chain and storing it are one unit
+    /// of work, so no other writer can change the session in between.
     #[allow(clippy::too_many_arguments)]
     fn encrypt_for_address(
+        &self,
+        address: &ProtocolAddress,
+        plaintext: &[u8],
+        is_pre_key_session: bool,
+        pre_key_id: Option<u32>,
+        signed_pre_key_id: Option<u32>,
+        remote_registration_id: u32,
+        kyber_pre_key_id: Option<u32>,
+        kyber_ciphertext: Option<&[u8]>,
+    ) -> Result<(Vec<u8>, u32, u32)> {
+        self.context.store.write_transaction(|| {
+            self.encrypt_with_session(
+                address,
+                plaintext,
+                is_pre_key_session,
+                pre_key_id,
+                signed_pre_key_id,
+                remote_registration_id,
+                kyber_pre_key_id,
+                kyber_ciphertext,
+            )
+        })
+    }
+
+    /// The steps of [`Self::encrypt_for_address`], without the transaction.
+    #[allow(clippy::too_many_arguments)]
+    fn encrypt_with_session(
         &self,
         address: &ProtocolAddress,
         plaintext: &[u8],
@@ -4044,7 +4077,17 @@ impl ManagerImpl {
     ///
     /// Parses the SignalMessage wire format (version + protobuf + 8-byte MAC),
     /// extracts the ratchet key, counter, and ciphertext, then calls session.decrypt().
+    ///
+    /// Loading the session, ratcheting and storing it are one unit of work:
+    /// if decryption fails, the session is left as it was.
     fn decrypt_whisper(&self, address: &ProtocolAddress, ciphertext: &[u8]) -> Result<Vec<u8>> {
+        self.context
+            .store
+            .write_transaction(|| self.ratchet_and_decrypt(address, ciphertext))
+    }
+
+    /// The steps of [`Self::decrypt_whisper`], without the transaction.
+    fn ratchet_and_decrypt(&self, address: &ProtocolAddress, ciphertext: &[u8]) -> Result<Vec<u8>> {
         use signal_rs_protocol::WireSignalMessage;
 
         let signal_msg = WireSignalMessage::deserialize(ciphertext)
@@ -4101,6 +4144,21 @@ impl ManagerImpl {
         address: &ProtocolAddress,
         ciphertext: &[u8],
     ) -> Result<Vec<u8>> {
+        // One unit of work: consuming the one-time and Kyber pre-keys, and
+        // storing the session and the sender's identity, happen together or
+        // not at all. A message that fails to decrypt or authenticate (or a
+        // crash in between) consumes nothing.
+        self.context
+            .store
+            .write_transaction(|| self.establish_session_and_decrypt(address, ciphertext))
+    }
+
+    /// The steps of [`Self::decrypt_pre_key_message`], without the transaction.
+    fn establish_session_and_decrypt(
+        &self,
+        address: &ProtocolAddress,
+        ciphertext: &[u8],
+    ) -> Result<Vec<u8>> {
         use signal_rs_protocol::{
             PreKeyId, SignedPreKeyId, WirePreKeySignalMessage, WireSignalMessage,
         };
@@ -4129,7 +4187,12 @@ impl ManagerImpl {
         let one_time_pre_key_private = if let Some(pk_id) = pre_key_msg.pre_key_id {
             match self.context.store.get_pre_key(PreKeyId(pk_id)) {
                 Ok(pk) => {
-                    let _ = self.context.store.remove_pre_key(PreKeyId(pk_id));
+                    self.context
+                        .store
+                        .remove_pre_key(PreKeyId(pk_id))
+                        .map_err(|e| {
+                            ManagerError::Other(format!("failed to remove pre-key {pk_id}: {e}"))
+                        })?;
                     Some(pk.private_key)
                 }
                 Err(_) => None,
@@ -4151,10 +4214,14 @@ impl ManagerImpl {
                 Ok(kyber_record) => {
                     // key_pair_serialized = public_key (1569 bytes) + secret_key (3169 bytes)
                     let sk_bytes = kyber_record.key_pair_serialized[1569..].to_vec();
-                    let _ = self
-                        .context
+                    self.context
                         .store
-                        .mark_kyber_pre_key_used(KyberPreKeyId(kyber_pk_id));
+                        .mark_kyber_pre_key_used(KyberPreKeyId(kyber_pk_id))
+                        .map_err(|e| {
+                            ManagerError::Other(format!(
+                                "failed to mark Kyber pre-key {kyber_pk_id} used: {e}"
+                            ))
+                        })?;
                     Some((sk_bytes, kyber_ct.clone()))
                 }
                 Err(e) => {

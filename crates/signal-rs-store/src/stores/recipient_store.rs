@@ -294,31 +294,33 @@ impl Database {
     /// then deleting the secondary recipient.
     pub fn merge_recipients(&self, primary_id: i64, secondary_id: i64) -> Result<()> {
         debug!(primary_id, secondary_id, "merging recipients");
-        // Update message sender references.
-        self.conn().execute(
-            "UPDATE message SET sender_id = ?1 WHERE sender_id = ?2",
-            rusqlite::params![primary_id, secondary_id],
-        )?;
-        // Update thread recipient references.
-        self.conn().execute(
-            "UPDATE thread SET recipient_id = ?1 WHERE recipient_id = ?2",
-            rusqlite::params![primary_id, secondary_id],
-        )?;
-        // Update group member references (delete duplicates first to avoid UNIQUE constraint).
-        self.conn().execute(
-            "DELETE FROM group_v2_member
-             WHERE recipient_id = ?1
-               AND group_id IN (SELECT group_id FROM group_v2_member WHERE recipient_id = ?2)",
-            rusqlite::params![secondary_id, primary_id],
-        )?;
-        self.conn().execute(
-            "UPDATE group_v2_member SET recipient_id = ?1 WHERE recipient_id = ?2",
-            rusqlite::params![primary_id, secondary_id],
-        )?;
-        // Delete the secondary recipient.
-        self.conn()
-            .execute("DELETE FROM recipient WHERE _id = ?1", [secondary_id])?;
-        Ok(())
+        self.write_transaction(|| {
+            // Update message sender references.
+            self.conn().execute(
+                "UPDATE message SET sender_id = ?1 WHERE sender_id = ?2",
+                rusqlite::params![primary_id, secondary_id],
+            )?;
+            // Update thread recipient references.
+            self.conn().execute(
+                "UPDATE thread SET recipient_id = ?1 WHERE recipient_id = ?2",
+                rusqlite::params![primary_id, secondary_id],
+            )?;
+            // Update group member references (delete duplicates first to avoid UNIQUE constraint).
+            self.conn().execute(
+                "DELETE FROM group_v2_member
+                 WHERE recipient_id = ?1
+                   AND group_id IN (SELECT group_id FROM group_v2_member WHERE recipient_id = ?2)",
+                rusqlite::params![secondary_id, primary_id],
+            )?;
+            self.conn().execute(
+                "UPDATE group_v2_member SET recipient_id = ?1 WHERE recipient_id = ?2",
+                rusqlite::params![primary_id, secondary_id],
+            )?;
+            // Delete the secondary recipient.
+            self.conn()
+                .execute("DELETE FROM recipient WHERE _id = ?1", [secondary_id])?;
+            Ok(())
+        })
     }
 
     /// Upsert a recipient from a storage sync contact record.

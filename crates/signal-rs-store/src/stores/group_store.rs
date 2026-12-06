@@ -227,26 +227,29 @@ impl Database {
     /// Replace all members of a group with a new set of recipient IDs.
     pub fn replace_group_members(&self, group_id: &[u8], recipient_ids: &[i64]) -> Result<()> {
         debug!("replacing group members");
-        let gid: i64 = self
-            .conn()
-            .query_row(
-                "SELECT _id FROM group_v2 WHERE group_id = ?1",
-                [group_id],
-                |row| row.get(0),
-            )
-            .map_err(|_| StoreError::NotFound("group not found".into()))?;
-        // Delete all existing members.
-        self.conn()
-            .execute("DELETE FROM group_v2_member WHERE group_id = ?1", [gid])?;
-        // Insert new members.
-        let mut stmt = self.conn().prepare(
-            "INSERT INTO group_v2_member (group_id, recipient_id, endorsement)
-             VALUES (?1, ?2, X'')",
-        )?;
-        for &rid in recipient_ids {
-            stmt.execute(rusqlite::params![gid, rid])?;
-        }
-        Ok(())
+        self.write_transaction(|| {
+            let gid: i64 = self
+                .conn()
+                .query_row(
+                    "SELECT _id FROM group_v2 WHERE group_id = ?1",
+                    [group_id],
+                    |row| row.get(0),
+                )
+                .optional()?
+                .ok_or_else(|| StoreError::NotFound("group not found".into()))?;
+            // Delete all existing members.
+            self.conn()
+                .execute("DELETE FROM group_v2_member WHERE group_id = ?1", [gid])?;
+            // Insert new members.
+            let mut stmt = self.conn().prepare(
+                "INSERT INTO group_v2_member (group_id, recipient_id, endorsement)
+                 VALUES (?1, ?2, X'')",
+            )?;
+            for &rid in recipient_ids {
+                stmt.execute(rusqlite::params![gid, rid])?;
+            }
+            Ok(())
+        })
     }
 
     /// Delete a group by primary key.
