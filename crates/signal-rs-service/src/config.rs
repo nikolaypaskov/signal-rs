@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
+use std::time::Duration;
 
 use serde::Deserialize;
 
@@ -68,6 +69,42 @@ pub struct ServiceConfig {
     /// a self-hosted or test server. `None` for Signal's service: its hosts
     /// are checked against Signal's roots only, never the system's.
     pub extra_root_certificates: Option<String>,
+
+    /// Network timeouts.
+    pub timeouts: Timeouts,
+}
+
+/// Network timeouts. There is deliberately no limit on a whole request: a
+/// large transfer on a slow link may take as long as it needs while data
+/// keeps moving.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Timeouts {
+    /// Establishing a connection (TCP and TLS).
+    pub connect: Duration,
+    /// Silence: a request fails when no response, or no further response
+    /// bytes, arrive for this long (Signal-Android's read timeout).
+    pub idle: Duration,
+    /// An upload fails when, after `idle` of grace, it has averaged less
+    /// than this many bytes per second, response included.
+    pub min_upload_bytes_per_second: u64,
+}
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        Self {
+            connect: Duration::from_secs(10),
+            idle: Duration::from_secs(30),
+            min_upload_bytes_per_second: 16 * 1024,
+        }
+    }
+}
+
+impl Timeouts {
+    /// How long an upload of `len` bytes may take, response included.
+    pub fn upload_deadline(&self, len: u64) -> Duration {
+        let rate = self.min_upload_bytes_per_second.max(1);
+        self.idle + Duration::from_secs(len.div_ceil(rate))
+    }
 }
 
 impl ServiceConfig {
@@ -106,6 +143,7 @@ impl ServiceConfig {
             cdsi_mrenclave: CDSI_MRENCLAVE.to_string(),
             svr2_mrenclaves: vec![SVR2_MRENCLAVE.to_string()],
             extra_root_certificates: None,
+            timeouts: Timeouts::default(),
         }
     }
 
@@ -139,6 +177,7 @@ impl ServiceConfig {
             cdsi_mrenclave: String::new(),
             svr2_mrenclaves: Vec::new(),
             extra_root_certificates: None,
+            timeouts: Timeouts::default(),
         }
     }
 
@@ -399,6 +438,23 @@ mod tests {
         assert_eq!(config.service_url, "https://env.example.com");
         assert_eq!(config.cdn_urls[&2], "https://cdn2.example.com");
         assert_eq!(config.storage_url, ServiceConfig::production().storage_url);
+    }
+
+    #[test]
+    fn an_upload_deadline_grows_with_its_size() {
+        let timeouts = Timeouts::default();
+        assert_eq!(timeouts.upload_deadline(0), Duration::from_secs(30));
+        // 100 MiB at 16 KiB a second: 6,400 seconds, plus the grace.
+        assert_eq!(
+            timeouts.upload_deadline(100 * 1024 * 1024),
+            Duration::from_secs(30 + 6_400)
+        );
+        // A partial second rounds up; a zero rate does not divide by zero.
+        let odd = Timeouts {
+            min_upload_bytes_per_second: 0,
+            ..timeouts
+        };
+        assert_eq!(odd.upload_deadline(1), Duration::from_secs(31));
     }
 
     #[test]
