@@ -383,6 +383,54 @@ impl ManagerImpl {
         &mut self.context
     }
 
+    /// Build an HTTP client authenticated as this device, and return this
+    /// device's ID with it.
+    fn account_http_client(&self) -> Result<(signal_rs_service::net::http::HttpClient, DeviceId)> {
+        let (uuid, password, device_id) = tokio::task::block_in_place(|| {
+            let store = &self.context.store;
+            Ok::<_, ManagerError>((
+                store.get_kv_string(account_keys::ACI_UUID)?,
+                store.get_kv_string(account_keys::PASSWORD)?,
+                store.get_kv_string(account_keys::DEVICE_ID)?,
+            ))
+        })?;
+        let uuid = uuid.ok_or(ManagerError::NotRegistered)?;
+        let uuid = Uuid::parse_str(&uuid)
+            .map_err(|e| ManagerError::Other(format!("invalid ACI UUID in the database: {e}")))?;
+        let password = password.ok_or(ManagerError::NotRegistered)?;
+        // Accounts registered on this device may not store a device ID; the
+        // primary device is always 1.
+        let device_id = match device_id {
+            Some(id) => id.parse::<u32>().map_err(|e| {
+                ManagerError::Other(format!("invalid device ID {id:?} in the database: {e}"))
+            })?,
+            None => 1,
+        };
+        let device_id = DeviceId(device_id);
+
+        let creds = ServiceCredentials {
+            uuid: Some(uuid),
+            e164: None,
+            password: Some(password),
+            device_id,
+        };
+        let http = signal_rs_service::net::http::HttpClient::new(
+            self.context.config.clone(),
+            Some(creds),
+        )?;
+        Ok((http, device_id))
+    }
+
+    /// Mark the local account as no longer registered.
+    fn mark_unregistered(&self) -> Result<()> {
+        tokio::task::block_in_place(|| {
+            self.context
+                .store
+                .set_kv_string(account_keys::REGISTERED, "false")
+        })?;
+        Ok(())
+    }
+
     /// Open a persistent authenticated WebSocket for message receiving.
     ///
     /// The returned `SignalWebSocket` has built-in keepalive and automatic
@@ -1287,45 +1335,35 @@ impl SignalManager for ManagerImpl {
         Ok(phone_number)
     }
 
+    /// Unregister this device. The account itself stays on the server.
+    ///
+    /// A linked device removes itself from the account. The primary device
+    /// clears its push token, as signal-cli does: the server then stops
+    /// delivering messages for the number, and registering again restores it.
     async fn unregister(&self) -> Result<()> {
-        info!("unregistering account");
-        let uuid = self.get_self_uuid().await?;
-        let password = tokio::task::block_in_place(|| {
-            self.context.store.get_kv_string(account_keys::PASSWORD)
-        })?
-        .ok_or(ManagerError::NotRegistered)?;
-        let device_id_str = tokio::task::block_in_place(|| {
-            self.context.store.get_kv_string(account_keys::DEVICE_ID)
-        })?
-        .unwrap_or_else(|| "1".to_string());
-        let device_id: u32 = device_id_str.parse().unwrap_or(1);
-
-        let creds = ServiceCredentials {
-            uuid: Some(uuid),
-            e164: None,
-            password: Some(password),
-            device_id: DeviceId(device_id),
-        };
-        let http = signal_rs_service::net::http::HttpClient::new(
-            self.context.config.clone(),
-            Some(creds),
-        )?;
+        let (http, device_id) = self.account_http_client()?;
         let account_api = signal_rs_service::api::account::AccountApi::new(&http);
-        account_api.delete_account().await?;
-
-        tokio::task::block_in_place(|| {
-            self.context
-                .store
-                .set_kv_string(account_keys::REGISTERED, "false")
-        })?;
-
-        info!("account unregistered");
+        if device_id == DeviceId(1) {
+            info!("unregistering the primary device");
+            account_api.clear_push_token().await?;
+        } else {
+            info!(%device_id, "removing this linked device");
+            account_api.remove_device(device_id).await?;
+        }
+        self.mark_unregistered()?;
+        info!("device unregistered");
         Ok(())
     }
 
+    /// Delete the whole account from the server, for every device. This
+    /// cannot be undone; callers must confirm it with the user first.
     async fn delete_account(&self) -> Result<()> {
         info!("deleting account");
-        self.unregister().await?;
+        let (http, _) = self.account_http_client()?;
+        signal_rs_service::api::account::AccountApi::new(&http)
+            .delete_account()
+            .await?;
+        self.mark_unregistered()?;
         info!("account deleted from server");
         Ok(())
     }

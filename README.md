@@ -182,8 +182,10 @@ Polls:       send-poll-create, send-poll-vote, send-poll-terminate
 Other:       daemon, backup, search, history
 ```
 
+`unregister` removes this device from the account when it is a linked device, and stops message delivery when it is the primary device. The account itself stays.
+
 > [!CAUTION]
-> **Do not run `unregister`.** It currently deletes the whole Signal account from the server, with or without `--delete-account`, and does not ask for confirmation.
+> `unregister --delete-account` deletes the whole Signal account from the server, for every device, and cannot be undone. It asks you to type the account's phone number first; `--yes` skips that.
 
 Many commands belong to features the [Status](#status) table marks as partial or not working.
 

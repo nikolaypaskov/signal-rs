@@ -186,11 +186,20 @@ impl<'a> AccountApi<'a> {
             .await
     }
 
-    /// Delete the account.
+    /// Delete the whole account from the server, for every device. This
+    /// cannot be undone.
     ///
     /// DELETE /v1/accounts/me
     pub async fn delete_account(&self) -> Result<()> {
         self.http.delete("/v1/accounts/me").await
+    }
+
+    /// Remove this device's push token. The server also stops treating the
+    /// device as one that fetches messages.
+    ///
+    /// DELETE /v1/accounts/gcm/
+    pub async fn clear_push_token(&self) -> Result<()> {
+        self.http.delete("/v1/accounts/gcm/").await
     }
 
     /// List all linked devices.
