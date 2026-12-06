@@ -63,48 +63,15 @@ impl IdentityKey {
         &self.bytes[1..]
     }
 
-    /// Verify a signature over a message using this identity key.
+    /// Verify an XEdDSA signature over a message, as Signal's clients make
+    /// them, using this identity key.
     ///
-    /// Converts the Curve25519 public key to an Ed25519 verifying key for
-    /// XEd25519-style verification.
+    /// The signature's top bit carries the sign of the Edwards form of the
+    /// key, which the Curve25519 key alone does not determine.
     pub fn verify(&self, message: &[u8], signature: &[u8]) -> Result<bool, ProtocolError> {
-        if signature.len() != 64 {
-            return Ok(false);
-        }
-
-        // Convert Curve25519 public key (Montgomery form) to Ed25519 public key (Edwards form)
-        let curve_bytes: [u8; 32] = self.bytes[1..]
-            .try_into()
-            .map_err(|_| ProtocolError::InvalidKey("invalid public key length".into()))?;
-
-        let montgomery = curve25519_dalek::montgomery::MontgomeryPoint(curve_bytes);
-        let edwards = montgomery.to_edwards(0);
-
-        // If conversion fails (returns identity), try sign bit 1
-        let edwards = if edwards.is_none() {
-            match montgomery.to_edwards(1) {
-                e if e.is_none() => {
-                    return Ok(false);
-                }
-                e => e,
-            }
-        } else {
-            edwards
-        };
-
-        let compressed = edwards.unwrap().compress();
-        let verifying_key = match ed25519_dalek::VerifyingKey::from_bytes(&compressed.to_bytes()) {
-            Ok(vk) => vk,
-            Err(_) => return Ok(false),
-        };
-
-        let sig_bytes: [u8; 64] = signature
-            .try_into()
-            .map_err(|_| ProtocolError::InvalidSignature("invalid signature length".into()))?;
-        let sig = ed25519_dalek::Signature::from_bytes(&sig_bytes);
-
-        use ed25519_dalek::Verifier;
-        Ok(verifying_key.verify(message, &sig).is_ok())
+        let public = libsignal_protocol::PublicKey::deserialize(&self.bytes)
+            .map_err(|e| ProtocolError::InvalidKey(format!("invalid identity key: {e}")))?;
+        Ok(public.verify_signature(message, signature))
     }
 }
 
@@ -183,57 +150,18 @@ impl IdentityKeyPair {
         &self.private_key
     }
 
-    /// Sign a message using XEd25519.
+    /// Sign a message with XEdDSA, as Signal's clients and server verify it.
     ///
-    /// Converts the Curve25519 private key to an Ed25519 signing key.
+    /// The signature records the sign of the Edwards form of the key in its
+    /// top bit; without it, about half of all keys make signatures that
+    /// libsignal and the server reject. Signatures are randomized.
     pub fn sign(&self, message: &[u8]) -> Result<Vec<u8>, ProtocolError> {
-        let secret_bytes: [u8; 32] = self
-            .private_key
-            .as_slice()
-            .try_into()
-            .map_err(|_| ProtocolError::InvalidKey("invalid private key length".into()))?;
-
-        // Clamp the scalar the same way x25519 does
-        let mut clamped = secret_bytes;
-        clamped[0] &= 248;
-        clamped[31] &= 127;
-        clamped[31] |= 64;
-
-        // Derive Ed25519 signing key from the clamped scalar
-        // We use the expanded secret key approach: the first 32 bytes are the scalar,
-        // the second 32 bytes are used for nonce derivation (we use a hash of the private key)
-        use sha2::{Digest, Sha512};
-        let nonce_key = {
-            let mut hasher = Sha512::new();
-            hasher.update(b"signal-rs-xeddsa-nonce");
-            hasher.update(secret_bytes);
-            let hash = hasher.finalize();
-            let mut nonce = [0u8; 32];
-            nonce.copy_from_slice(&hash[..32]);
-            nonce
-        };
-
-        // Build the expanded secret key bytes (scalar || nonce)
-        let mut expanded = [0u8; 64];
-        expanded[..32].copy_from_slice(&clamped);
-        expanded[32..].copy_from_slice(&nonce_key);
-
-        // Use ed25519-dalek with hazmat to sign from expanded key
-        let expanded_key = ed25519_dalek::hazmat::ExpandedSecretKey::from_bytes(&expanded);
-
-        // Derive the verifying key from the clamped scalar
-        let scalar = curve25519_dalek::scalar::Scalar::from_bytes_mod_order(clamped);
-        let point = curve25519_dalek::constants::ED25519_BASEPOINT_POINT * scalar;
-        let compressed = point.compress();
-
-        let verifying_key = ed25519_dalek::VerifyingKey::from_bytes(&compressed.to_bytes())
-            .map_err(|e| {
-                ProtocolError::InvalidKey(format!("failed to derive verifying key: {e}"))
-            })?;
-
-        let signature =
-            ed25519_dalek::hazmat::raw_sign::<Sha512>(&expanded_key, message, &verifying_key);
-        Ok(signature.to_bytes().to_vec())
+        let private = libsignal_protocol::PrivateKey::deserialize(&self.private_key)
+            .map_err(|e| ProtocolError::InvalidKey(format!("invalid private key: {e}")))?;
+        let signature = private
+            .calculate_signature(message, &mut rand_09::rng())
+            .map_err(|e| ProtocolError::InvalidKey(format!("signing failed: {e}")))?;
+        Ok(signature.into_vec())
     }
 
     /// Serialize the key pair (public key ++ private key).
@@ -311,13 +239,39 @@ mod tests {
     }
 
     #[test]
-    fn sign_and_verify_roundtrip() {
-        let pair = IdentityKeyPair::generate();
-        let message = b"Hello, Signal!";
-        let signature = pair.sign(message).unwrap();
-        assert_eq!(signature.len(), 64);
-        // Note: XEd25519 verification against Curve25519 key is complex;
-        // we verify the signature length and that signing doesn't panic.
+    fn libsignal_accepts_our_signatures() {
+        // The sign of the key's Edwards form is a coin toss per key: 64 keys
+        // cover both with near certainty.
+        let message = b"signed pre-key public key";
+        for _ in 0..64 {
+            let pair = IdentityKeyPair::generate();
+            let signature = pair.sign(message).unwrap();
+            assert_eq!(signature.len(), 64);
+            let public =
+                libsignal_protocol::PublicKey::deserialize(pair.public_key().serialize()).unwrap();
+            assert!(public.verify_signature(message, &signature));
+            assert!(pair.public_key().verify(message, &signature).unwrap());
+        }
+    }
+
+    #[test]
+    fn we_accept_libsignal_signatures_and_nothing_else() {
+        let message = b"signed pre-key public key";
+        let mut rng = rand_09::rng();
+        for _ in 0..64 {
+            let pair = libsignal_protocol::IdentityKeyPair::generate(&mut rng);
+            let signature = pair
+                .private_key()
+                .calculate_signature(message, &mut rng)
+                .unwrap();
+            let ours = IdentityKey::from_bytes(&pair.identity_key().serialize()).unwrap();
+            assert!(ours.verify(message, &signature).unwrap());
+            assert!(!ours.verify(b"another message", &signature).unwrap());
+            assert!(!ours.verify(message, &signature[..63]).unwrap());
+            let mut flipped = signature.to_vec();
+            flipped[63] ^= 0x80;
+            assert!(!ours.verify(message, &flipped).unwrap());
+        }
     }
 
     #[test]
