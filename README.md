@@ -1,54 +1,41 @@
 # signal-rs
 
-A 100% Rust implementation of a Signal messenger client with CLI and TUI interfaces.
+A Signal messenger client written in Rust, with a CLI, a terminal UI and an AI assistant bridge.
 
-## Features
-
-- **Device linking** - Link as a secondary device to an existing Signal account
-- **Send & receive messages** - Full end-to-end encrypted messaging
-- **Sealed sender** - Unidentified delivery for metadata protection
-- **Groups v2** - Create, update, join, and manage group conversations
-- **Post-quantum cryptography** - PQXDH with Kyber1024 key exchange
-- **Attachments** - Upload and download media
-- **Reactions & editing** - React to messages, edit and delete sent messages
-- **Contacts & profiles** - Manage contacts, fetch profiles, username lookup
-- **Storage sync** - Synchronize data across linked devices
-- **Sticker packs** - Upload, install, and send stickers
-- **Polls** - Create, vote, and manage polls
-- **Disappearing messages** - Timer-based message expiration
-- **Typing indicators & read receipts** - Real-time presence signals
+> [!WARNING]
+> **signal-rs is experimental.** Most features are incomplete, and it has known defects, including security defects that are being fixed. Do not use it with a Signal account that matters: link it only to a spare test account.
 
 ## Status
 
-| Category | Feature | Status |
-|----------|---------|--------|
-| Account | Device linking (secondary) | Working |
-| Account | Registration | Working |
-| Messaging | Send/receive (1:1) | Working |
-| Messaging | Groups v2 | Working |
-| Messaging | Sealed sender | Working |
-| Messaging | Reactions | Working |
-| Messaging | Edit/delete messages | Working |
-| Messaging | Typing indicators | Working |
-| Messaging | Read/delivery receipts | Working |
-| Messaging | Disappearing messages | Working |
-| Messaging | Polls | Working |
-| Media | Attachments (send/receive) | Working |
-| Media | Sticker packs | Working |
-| Contacts | Profile fetch/update | Working |
-| Contacts | Username lookup | Working |
-| Contacts | Contact sync (storage service) | Working |
-| Crypto | X3DH/PQXDH key exchange | Working |
-| Crypto | Double ratchet | Working |
-| Crypto | Post-quantum (Kyber1024) | Working |
-| Storage | SQLCipher encrypted database | Working |
-| TUI | Real-time messaging UI | Working |
-| TUI | Conversation list & search | Working |
-| Bridge | AI assistant via Signal | Working |
-| Bridge | Session handover (desktop → phone) | Working |
-| Calls | Voice/video calls | Not implemented |
-| Backup | Remote backup/restore | Not implemented |
-| Stories | Stories | Not implemented |
+Today, 1:1 text messaging works once a session with the contact exists. The first messages with a new contact can be lost. The table shows the state of each feature.
+
+| Feature | Status |
+|---------|--------|
+| Device linking (secondary device) | Partial: linking works; PNI pre-keys are not stored, and the key upload after linking can fail without an error |
+| Registration (primary device) | Not working: registration cannot complete |
+| Send/receive (1:1) | Partial: works once a session exists; the first messages with a new contact can be lost |
+| Groups v2 | Not working: group changes are only stored locally; group messages can be neither sent nor read |
+| Sealed sender | Partial: no sealed sender v2 |
+| Reactions | Partial: not compatible with the official apps; reactions to your own messages are not matched |
+| Edit/delete messages | Partial: edits and deletes of your own messages are not matched |
+| Typing indicators | Partial: sent, but incoming indicators are ignored |
+| Read/delivery receipts | Partial: incoming receipts are dropped, and receipts are sent more often than they should be |
+| Disappearing messages | Not working: the timer is not sent, and messages are never deleted |
+| Polls | Not working: polls are sent as JSON text in the message body |
+| Attachments | Partial: upload is untested; received attachments cannot be downloaded |
+| Sticker packs | Not working |
+| Profile fetch/update | Not working: profiles are not fetched, and updates are not readable by other clients |
+| Username lookup | Partial |
+| Contact sync (storage service) | Partial: read-only import; some records are not imported correctly |
+| X3DH/PQXDH, double ratchet, Kyber | Partial: the protocol is implemented by hand (libsignal is used only for Kyber); key derivation matches libsignal. It is being moved to libsignal's own implementation |
+| SQLCipher encrypted database | Working, with known reliability defects |
+| Terminal UI | Partial |
+| AI assistant bridge | Experimental: not safe to run yet (see [the bridge section](#6-ai-assistant-bridge)) |
+| Voice/video calls | Not implemented |
+| Remote backup/restore | Not implemented |
+| Stories | Not implemented |
+
+Commands for features marked "Not working" may still report success. Check the result in the official app.
 
 ## Architecture
 
@@ -76,32 +63,35 @@ signal-rs workspace (8 crates)
 | `signal-rs-store` | SQLCipher encrypted persistence layer |
 | `signal-rs-service` | HTTP REST + WebSocket communication |
 | `signal-rs-manager` | High-level operations orchestration |
-| `signal-rs-cli` | Command-line interface with 58+ commands |
+| `signal-rs-cli` | Command-line interface (60 commands; see [Status](#status) for what works) |
 | `signal-rs-tui` | Terminal UI with real-time messaging |
-| `signal-rs-bridge` | AI assistant bridge — pipe Signal messages to any CLI command |
+| `signal-rs-bridge` | AI assistant bridge: pipes Signal messages to a CLI command |
 
 ## Prerequisites
 
-- Rust 1.88+ (edition 2024) — install via [rustup](https://rustup.rs)
-- A C compiler (for SQLCipher/OpenSSL bundled build)
+- Rust 1.88 or newer (edition 2024): install with [rustup](https://rustup.rs)
+- A C compiler (for the bundled SQLCipher and OpenSSL)
   - macOS: `xcode-select --install`
   - Ubuntu/Debian: `apt install build-essential`
   - Fedora: `dnf install gcc`
-- cmake (required by libsignal's boring-sys)
+- cmake (for libsignal's boring-sys)
   - macOS: `brew install cmake`
   - Ubuntu/Debian: `apt install cmake`
-- An existing Signal account on a phone (for device linking)
+- protoc, the Protocol Buffers compiler (for the protobuf build scripts)
+  - macOS: `brew install protobuf`
+  - Ubuntu/Debian: `apt install protobuf-compiler`
+- An existing Signal account on a phone, for device linking. Use a spare test account (see the warning above).
 
 ## Building
 
 ```bash
-cargo build --release
+cargo build --release --locked
 ```
 
 The binaries will be at:
 - `target/release/signal-rs` (CLI)
 - `target/release/signal-rs-tui` (TUI)
-- `target/release/signal-rs-bridge` (Claude Code bridge)
+- `target/release/signal-rs-bridge` (AI assistant bridge)
 
 ## Usage
 
@@ -116,9 +106,9 @@ This displays a QR code. Scan it from your primary Signal app (Settings > Linked
 ### 2. Sync contacts
 
 ```bash
-signal-rs send_sync_request
+signal-rs send-sync-request
 signal-rs receive
-signal-rs list_contacts
+signal-rs list-contacts
 ```
 
 ### 3. Send a message
@@ -141,6 +131,9 @@ signal-rs-tui
 
 ### 6. AI Assistant Bridge
 
+> [!WARNING]
+> **Do not run the bridge yet.** It runs a command on your machine for each message it accepts, and it has known security defects that are being fixed. Until they are, do not run it on a machine, or with an account, that matters.
+
 Pipe Signal messages to any CLI assistant (Claude Code, etc.) and get responses back:
 
 ```bash
@@ -159,7 +152,7 @@ signal-rs-bridge \
   --dangerously-skip-permissions
 ```
 
-Send messages from your phone to the bot's Signal number — they're piped to the configured command and the response is sent back.
+Send messages from your phone to the bot's Signal number. They are piped to the configured command, and the response is sent back.
 
 **Bridge commands** (send via Signal):
 
@@ -176,33 +169,39 @@ Send messages from your phone to the bot's Signal number — they're piped to th
 
 ### CLI commands
 
-Run `signal-rs --help` for the full command list. Key commands:
+Run `signal-rs --help` for the full list of 60 commands, and `signal-rs <command> --help` for one command's options. Key commands:
 
 ```
 Account:     link, register, verify, unregister
-Messaging:   send, receive, send_reaction, remote_delete
-Groups:      update_group, join_group, quit_group, list_groups
-Contacts:    list_contacts, update_contact, list_identities
-Devices:     add_device, remove_device, list_devices
-Stickers:    upload_sticker_pack, list_sticker_packs
-Polls:       poll_create, poll_vote, poll_terminate
+Messaging:   send, receive, send-reaction, remote-delete
+Groups:      update-group, join-group, quit-group, list-groups
+Contacts:    list-contacts, update-contact, list-identities
+Devices:     add-device, remove-device, list-devices
+Stickers:    upload-sticker-pack, list-sticker-packs
+Polls:       send-poll-create, send-poll-vote, send-poll-terminate
 Other:       daemon, backup, search, history
 ```
+
+> [!CAUTION]
+> **Do not run `unregister`.** It currently deletes the whole Signal account from the server, with or without `--delete-account`, and does not ask for confirmation.
+
+Many commands belong to features the [Status](#status) table marks as partial or not working.
 
 ### Output formats
 
 ```bash
-signal-rs list_contacts --output json
-signal-rs list_contacts --output table
-signal-rs list_contacts --output plain
+signal-rs list-contacts --output json
+signal-rs list-contacts --output table
+signal-rs list-contacts --output plain
 ```
 
 ## Testing
 
 ```bash
-cargo test
-cargo clippy
+cargo test --workspace --locked
 ```
+
+[CONTRIBUTING.md](CONTRIBUTING.md) lists every check CI runs.
 
 ## Contributing
 
@@ -211,12 +210,12 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines on building, testing, and 
 ## Dependencies
 
 Key dependencies:
-- [libsignal](https://github.com/signalapp/libsignal) v0.87.4 - Official Signal crypto (Kyber KEM)
-- [rusqlite](https://github.com/rusqlite/rusqlite) - SQLCipher encrypted database
-- [tokio](https://tokio.rs) - Async runtime
-- [reqwest](https://github.com/seanmonstar/reqwest) + [tokio-tungstenite](https://github.com/snapview/tokio-tungstenite) - HTTP & WebSocket
-- [ratatui](https://ratatui.rs) - Terminal UI framework
-- [clap](https://github.com/clap-rs/clap) - CLI argument parsing
+- [libsignal](https://github.com/signalapp/libsignal) v0.87.4: Signal's official library, used for the Kyber KEM (the rest of the protocol is still implemented in `signal-rs-protocol`)
+- [rusqlite](https://github.com/rusqlite/rusqlite): SQLCipher encrypted database
+- [tokio](https://tokio.rs): async runtime
+- [reqwest](https://github.com/seanmonstar/reqwest) and [tokio-tungstenite](https://github.com/snapview/tokio-tungstenite): HTTP and WebSocket
+- [ratatui](https://ratatui.rs): terminal UI framework
+- [clap](https://github.com/clap-rs/clap): CLI argument parsing
 
 ## License
 
