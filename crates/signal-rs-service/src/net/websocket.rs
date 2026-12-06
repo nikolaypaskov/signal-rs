@@ -304,6 +304,10 @@ fn build_request(
     let mut request = url
         .into_client_request()
         .map_err(|e| ServiceError::WebSocket(format!("failed to build request: {e}")))?;
+    request.headers_mut().insert(
+        "User-Agent",
+        HeaderValue::from_static(crate::net::http::USER_AGENT),
+    );
 
     if let Some(creds) = credentials {
         let username = creds
