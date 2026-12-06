@@ -474,58 +474,6 @@ impl<
         })
     }
 
-    /// Decrypt a sealed sender message.
-    ///
-    /// Unseals the outer V1 sealed-sender layer (double ECDH + AES-256-CTR + HMAC),
-    /// then dispatches the inner ciphertext based on the message type from the USMC.
-    pub async fn decrypt_sealed_sender(&self, ciphertext: &[u8]) -> Result<Plaintext> {
-        let our_identity = self.store.get_identity_key_pair().map_err(|e| {
-            ServiceError::InvalidResponse(format!("failed to get identity key pair: {e}"))
-        })?;
-
-        let timestamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
-
-        let unsealed =
-            signal_rs_protocol::unseal_sealed_sender(ciphertext, &our_identity, timestamp)
-                .map_err(|e| {
-                    ServiceError::InvalidResponse(format!("sealed sender unseal failed: {e}"))
-                })?;
-
-        let sender_service_id = signal_rs_protocol::ServiceId::aci(unsealed.sender_uuid);
-        let sender_address = ProtocolAddress::new(sender_service_id, unsealed.sender_device_id);
-
-        debug!(
-            sender = %sender_address,
-            msg_type = unsealed.msg_type,
-            inner_size = unsealed.content.len(),
-            "unsealed sealed sender message"
-        );
-
-        // Save the sender's identity key from the sealed sender layer
-        if let Ok(identity_key) =
-            signal_rs_protocol::IdentityKey::from_bytes(&unsealed.sender_identity_key)
-        {
-            let _ = self.store.save_identity(&sender_address, &identity_key);
-        }
-
-        // Dispatch inner decryption based on the USMC message type
-        let data = match unsealed.msg_type {
-            3 => self.decrypt_pre_key_message(&sender_address, &unsealed.content)?,
-            1 => self.decrypt_whisper_message(&sender_address, &unsealed.content)?,
-            _ => unsealed.content,
-        };
-
-        Ok(Plaintext {
-            data,
-            sender: sender_address.clone(),
-            is_unidentified: true,
-            sender_device: unsealed.sender_device_id,
-        })
-    }
-
     /// Decrypt a pre-key message using the proper wire format.
     ///
     /// Wire format: `[version_byte][protobuf]`

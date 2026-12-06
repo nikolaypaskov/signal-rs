@@ -107,6 +107,8 @@ impl ServiceConfig {
     ///
     /// Placeholder -- staging URLs are not publicly documented.
     pub fn staging() -> Self {
+        use base64::Engine as _;
+
         let mut cdn_urls = HashMap::new();
         cdn_urls.insert(0, "https://cdn-staging.signal.org".to_string());
         cdn_urls.insert(2, "https://cdn2-staging.signal.org".to_string());
@@ -117,7 +119,16 @@ impl ServiceConfig {
             storage_url: "https://storage-staging.signal.org".to_string(),
             cdsi_url: "https://cdsi.staging.signal.org".to_string(),
             svr2_url: "https://svr2.staging.signal.org".to_string(),
-            unidentified_sender_trust_roots: Vec::new(),
+            // Values from signal-cli StagingConfig.java. Sealed-sender
+            // certificates are rejected unless they chain to one of these.
+            unidentified_sender_trust_roots: vec![
+                base64::engine::general_purpose::STANDARD
+                    .decode("BbqY1DzohE4NUZoVF+L18oUPrK3kILllLEJh2UnPSsEx")
+                    .unwrap_or_default(),
+                base64::engine::general_purpose::STANDARD
+                    .decode("BYhU6tPjqP46KGZEzRs1OL4U39V5dlPJ/X09ha4rErkm")
+                    .unwrap_or_default(),
+            ],
             zkgroup_server_public_params: Vec::new(),
             cdsi_mrenclave: String::new(),
             svr2_mrenclaves: Vec::new(),
@@ -293,6 +304,18 @@ fn dirs_config_path() -> Option<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sealed_sender_trust_roots_are_public_keys() {
+        for config in [ServiceConfig::production(), ServiceConfig::staging()] {
+            assert_eq!(config.unidentified_sender_trust_roots.len(), 2);
+            for root in &config.unidentified_sender_trust_roots {
+                // A serialized Curve25519 public key: type byte 0x05 + 32 bytes.
+                assert_eq!(root.len(), 33);
+                assert_eq!(root[0], 0x05);
+            }
+        }
+    }
 
     #[test]
     fn production_config_has_expected_urls() {

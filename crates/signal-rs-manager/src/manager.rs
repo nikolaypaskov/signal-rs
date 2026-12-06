@@ -4238,9 +4238,15 @@ impl ManagerImpl {
             .unwrap_or_default()
             .as_millis() as u64;
 
-        let unsealed =
-            signal_rs_protocol::unseal_sealed_sender(ciphertext, &our_identity, timestamp)
-                .map_err(|e| ManagerError::Other(format!("sealed sender unseal failed: {e}")))?;
+        // The certificate is validated at the time of receipt, as signal-cli
+        // and the official clients do.
+        let unsealed = signal_rs_protocol::unseal_sealed_sender(
+            ciphertext,
+            &our_identity,
+            &self.context.config.unidentified_sender_trust_roots,
+            timestamp,
+        )
+        .map_err(|e| ManagerError::Other(format!("sealed sender unseal failed: {e}")))?;
 
         let sender_uuid_str = unsealed.sender_uuid.to_string();
         let sender_device = unsealed.sender_device_id.value();
