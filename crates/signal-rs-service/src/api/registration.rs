@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::error::{Result, ServiceError};
+use crate::error::Result;
 use crate::net::http::HttpClient;
 
 /// The transport type for verification code delivery.
@@ -261,29 +261,7 @@ impl<'a> RegistrationApi<'a> {
         };
 
         let path = format!("/v1/verification/session/{session_id}/code");
-
-        // PUT with no auth
-        let url = format!("{}{}", self.http.config().service_url, path);
-        let client = reqwest::Client::builder()
-            .user_agent("Signal-Android/7.26.3 signal-rs/0.1.0")
-            .timeout(std::time::Duration::from_secs(30))
-            .build()
-            .map_err(ServiceError::Network)?;
-
-        let resp = client
-            .put(&url)
-            .header("Content-Type", "application/json")
-            .header("Accept", "application/json")
-            .json(&body)
-            .send()
-            .await?;
-
-        let status = resp.status();
-        let retry_after = crate::net::http::retry_after(resp.headers());
-        let text = resp.text().await.unwrap_or_default();
-        crate::net::http::HttpClient::check_status(status, retry_after, &text)?;
-
-        serde_json::from_str(&text).map_err(ServiceError::Json)
+        self.http.put_json_unauthenticated(&path, &body).await
     }
 
     /// Register the account after verification is complete.

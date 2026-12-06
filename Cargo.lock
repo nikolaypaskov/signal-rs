@@ -3496,8 +3496,10 @@ dependencies = [
  "hyper",
  "hyper-util",
  "prost 0.13.5",
+ "rustls",
  "signal-rs-protos",
  "tokio",
+ "tokio-rustls",
  "tokio-tungstenite",
 ]
 

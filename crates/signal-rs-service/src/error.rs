@@ -36,6 +36,10 @@ pub enum ServiceError {
     #[error("websocket error: {0}")]
     WebSocket(String),
 
+    /// The TLS configuration could not be built.
+    #[error("TLS configuration: {0}")]
+    Tls(String),
+
     /// The server returned an HTTP error response.
     #[error("HTTP {0}: {1}")]
     Http(u16, String),

@@ -291,6 +291,8 @@ async fn receiver_loop(
                             device_id: signal_rs_protocol::DeviceId(device_id_sync),
                         };
 
+                        // A client of its own: pooled connections belong to the
+                        // runtime that opened them, and this one ends with the sync.
                         let http = match signal_rs_service::net::http::HttpClient::new(config_sync, Some(http_creds)) {
                             Ok(h) => h,
                             Err(e) => {

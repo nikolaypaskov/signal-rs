@@ -34,8 +34,9 @@ urlencoding = { workspace = true }
 toml = { workspace = true }
 zkgroup = { workspace = true }
 rustls = { workspace = true }
-rustls-native-certs = { workspace = true }
 
 [dev-dependencies]
+# Only to confirm, in a test, which roots the system offers.
+rustls-native-certs = { workspace = true }
 signal-rs-fake-server = { workspace = true }
 tracing-subscriber = { workspace = true }

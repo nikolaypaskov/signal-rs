@@ -3,6 +3,8 @@
 //! Provides a single entry point for obtaining authenticated/unauthenticated
 //! WebSocket connections and HTTP clients, handling reconnection logic.
 
+use std::sync::OnceLock;
+
 use crate::config::ServiceConfig;
 use crate::credentials::ServiceCredentials;
 use crate::error::Result;
@@ -11,13 +13,15 @@ use crate::net::websocket::SignalWebSocket;
 
 /// Manages connections to the Signal service.
 ///
-/// Holds the configuration and optional credentials, and creates
-/// HTTP clients and WebSocket connections as needed.
+/// Holds the configuration and optional credentials. Its HTTP clients all
+/// share one connection pool, opened on first use.
 pub struct ConnectionManager {
     /// The service configuration.
     config: ServiceConfig,
     /// The credentials for authenticated connections (None pre-registration).
     credentials: Option<ServiceCredentials>,
+    /// The client every HTTP client here is a credentials-variant of.
+    http: OnceLock<HttpClient>,
 }
 
 impl ConnectionManager {
@@ -26,6 +30,7 @@ impl ConnectionManager {
         Self {
             config,
             credentials: Some(credentials),
+            http: OnceLock::new(),
         }
     }
 
@@ -34,6 +39,7 @@ impl ConnectionManager {
         Self {
             config,
             credentials: None,
+            http: OnceLock::new(),
         }
     }
 
@@ -57,33 +63,48 @@ impl ConnectionManager {
     /// The WebSocket is connected to `wss://chat.signal.org/v1/websocket/`
     /// with credentials appended as query parameters.
     pub async fn get_authenticated_ws(&self) -> Result<SignalWebSocket> {
-        let url = self.config.ws_url("/v1/websocket/");
-        SignalWebSocket::connect(&url, self.credentials.as_ref()).await
+        SignalWebSocket::connect(&self.config, "/v1/websocket/", self.credentials.as_ref()).await
     }
 
     /// Get an unauthenticated WebSocket connection.
     ///
     /// Used for receiving sealed-sender messages.
     pub async fn get_unauthenticated_ws(&self) -> Result<SignalWebSocket> {
-        let url = self.config.ws_url("/v1/websocket/");
-        SignalWebSocket::connect(&url, None).await
+        SignalWebSocket::connect(&self.config, "/v1/websocket/", None).await
     }
 
     /// Get a provisioning WebSocket connection.
     ///
     /// Used during device linking — connects to `/v1/websocket/provisioning/`.
     pub async fn get_provisioning_ws(&self) -> Result<SignalWebSocket> {
-        let url = self.config.ws_url("/v1/websocket/provisioning/");
-        SignalWebSocket::connect(&url, None).await
+        SignalWebSocket::connect(&self.config, "/v1/websocket/provisioning/", None).await
+    }
+
+    /// The shared client, built on first use.
+    fn shared_http(&self) -> Result<&HttpClient> {
+        if let Some(http) = self.http.get() {
+            return Ok(http);
+        }
+        let http = HttpClient::new(self.config.clone(), None)?;
+        // Two first uses at once may both build one; either serves.
+        Ok(self.http.get_or_init(|| http))
     }
 
     /// Get an HTTP client configured with the current credentials.
     pub fn get_http(&self) -> Result<HttpClient> {
-        HttpClient::new(self.config.clone(), self.credentials.clone())
+        Ok(self
+            .shared_http()?
+            .with_credentials(self.credentials.clone()))
     }
 
     /// Get an unauthenticated HTTP client (for public endpoints).
     pub fn get_unauthenticated_http(&self) -> Result<HttpClient> {
-        HttpClient::new(self.config.clone(), None)
+        Ok(self.shared_http()?.with_credentials(None))
+    }
+
+    /// Get an HTTP client with other credentials than the current ones (for
+    /// example while linking or registering), sharing the same connections.
+    pub fn http_with(&self, credentials: ServiceCredentials) -> Result<HttpClient> {
+        Ok(self.shared_http()?.with_credentials(Some(credentials)))
     }
 }
