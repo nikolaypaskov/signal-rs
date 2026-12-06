@@ -316,25 +316,9 @@ async fn receiver_loop(
                                 tracing::warn!(%e, "post-connect sync: storage auth failed");
                             }
                         }
-
-                        // Fetch group data for groups that don't have it cached yet.
-                        // This populates the encrypted group protobuf which contains
-                        // the group title and other metadata.
-                        fetch_missing_group_data(&sync_store, &http).await;
-                        // Reload conversations again so group names are resolved.
-                        let _ = event_tx_sync.send(event::AppEvent::StorageSyncComplete);
                     });
                 })
                 .ok(); // Don't fail if thread spawn fails; sync is best-effort.
-        }
-
-        // Fetch group data for any groups that don't have it cached yet.
-        // This runs before the WebSocket loop so group names are resolved
-        // on the very first conversation list load.
-        if let Ok(http) = manager.context().service.get_http() {
-            fetch_missing_group_data(&manager.context().store, &http).await;
-            // Tell the TUI to reload conversations with resolved group names.
-            let _ = event_tx.send(event::AppEvent::StorageSyncComplete);
         }
 
         tracing::info!("background receiver: opening persistent WebSocket");
@@ -478,79 +462,6 @@ async fn receiver_loop(
                 }
             }
         }
-    }
-}
-
-/// Fetch group data from the server for groups that don't have it cached yet.
-///
-/// After storage sync creates group records (with master_key but no group_data),
-/// this function fills in the group_data blob which contains the encrypted
-/// title, avatar, members, etc.
-async fn fetch_missing_group_data(
-    db: &signal_rs_store::Database,
-    http: &signal_rs_service::net::http::HttpClient,
-) {
-    use prost::Message as ProstMessage;
-
-    let groups = match db.list_all_groups() {
-        Ok(g) => g,
-        Err(e) => {
-            tracing::warn!(%e, "group data fetch: failed to list groups");
-            return;
-        }
-    };
-
-    let groups_api = signal_rs_service::api::groups_v2::GroupsV2Api::new(http);
-    let mut fetched = 0u32;
-
-    for group in &groups {
-        // Skip groups that already have cached data.
-        if group.group_data.is_some() {
-            continue;
-        }
-
-        let master_key = match signal_rs_service::groups::GroupMasterKey::from_bytes(
-            &group.master_key,
-        ) {
-            Ok(mk) => mk,
-            Err(e) => {
-                tracing::debug!(%e, group_id = group.id, "skipping group with invalid master key");
-                continue;
-            }
-        };
-
-        let secret_params = master_key.derive_secret_params();
-        let secret_params_bytes = zkgroup::serialize(&secret_params);
-
-        match groups_api.get_group(&secret_params_bytes).await {
-            Ok(data) => {
-                // Verify we can decode it and extract a title.
-                if let Ok(proto) = signal_rs_protos::Group::decode(data.as_slice()) {
-                    let title = proto
-                        .title
-                        .as_ref()
-                        .and_then(|t| master_key.decrypt_title(t).ok())
-                        .unwrap_or_default();
-                    tracing::info!(
-                        group_id = group.id,
-                        title = %title,
-                        "fetched group data from server"
-                    );
-                }
-                if let Err(e) = db.update_group_data(&group.group_id, &data) {
-                    tracing::warn!(%e, group_id = group.id, "failed to cache group data");
-                } else {
-                    fetched += 1;
-                }
-            }
-            Err(e) => {
-                tracing::debug!(%e, group_id = group.id, "failed to fetch group data (will retry next sync)");
-            }
-        }
-    }
-
-    if fetched > 0 {
-        tracing::info!(fetched, "group data fetch complete");
     }
 }
 

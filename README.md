@@ -14,7 +14,7 @@ Today, 1:1 text messaging works once a session with the contact exists. The firs
 | Device linking (secondary device) | Partial: linking works; PNI pre-keys are not stored, and the key upload after linking can fail without an error |
 | Registration (primary device) | Not working: registration cannot complete |
 | Send/receive (1:1) | Partial: works once a session exists; the first messages with a new contact can be lost |
-| Groups v2 | Not working: group changes are only stored locally; group messages can be neither sent nor read |
+| Groups v2 | Not implemented: creating, changing, joining and leaving groups return an error; group messages can be neither sent nor read |
 | Sealed sender | Partial: no sealed sender v2 |
 | Reactions | Partial: not compatible with the official apps; reactions to your own messages are not matched |
 | Edit/delete messages | Partial: edits and deletes of your own messages are not matched |

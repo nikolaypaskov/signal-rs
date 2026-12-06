@@ -367,6 +367,11 @@ pub struct ManagerImpl {
     context: Context,
 }
 
+/// The error every Groups v2 server operation returns until it is implemented.
+fn groups_not_implemented() -> ManagerError {
+    ManagerError::NotImplemented("Groups v2 server operations (create, update, join, quit)")
+}
+
 impl ManagerImpl {
     /// Create a new manager with the given context.
     pub fn new(context: Context) -> Self {
@@ -2159,422 +2164,39 @@ impl SignalManager for ManagerImpl {
         Ok(result)
     }
 
+    // Group changes on the server need zkgroup credential presentations,
+    // which are not implemented. Until they are, these operations return an
+    // error and change neither the server nor the local store.
+
     async fn create_group(
         &self,
-        name: &str,
-        members: &[RecipientIdentifier],
-        avatar_path: Option<&str>,
+        _name: &str,
+        _members: &[RecipientIdentifier],
+        _avatar_path: Option<&str>,
     ) -> Result<Group> {
-        info!(name, member_count = members.len(), "creating group");
-
-        if let Some(path) = avatar_path {
-            debug!(
-                path,
-                "avatar_path provided; avatar upload not yet implemented, storing locally"
-            );
-        }
-
-        // Generate a random group master key (32 bytes)
-        let master_key: [u8; 32] = rand::random();
-        // Derive a group ID from the master key (in practice this uses HKDF;
-        // here we use the first 32 bytes of the master key as the group ID)
-        let group_id: [u8; 32] = rand::random();
-        // Generate a distribution ID for sender key distribution
-        let distribution_id = Uuid::new_v4();
-
-        // Insert the group into the local store
-        let db_group_id = tokio::task::block_in_place(|| {
-            self.context
-                .store
-                .insert_group(&group_id, &master_key, distribution_id.as_bytes())
-        })?;
-
-        // Resolve and add members
-        let mut group_members = Vec::new();
-        let self_uuid = self.get_self_uuid().await?;
-
-        // Add self as admin
-        let self_recipient = tokio::task::block_in_place(|| {
-            self.context
-                .store
-                .get_or_create_recipient(&self_uuid.to_string())
-        })?;
-        tokio::task::block_in_place(|| {
-            self.context
-                .store
-                .add_group_member(&group_id, self_recipient.id)
-        })?;
-        group_members.push(crate::types::GroupMember {
-            uuid: self_uuid,
-            role: crate::types::GroupMemberRole::Administrator,
-            joined_at_revision: 0,
-        });
-
-        for member in members {
-            let store_recipient = tokio::task::block_in_place(|| self.resolve_recipient(member))?;
-            tokio::task::block_in_place(|| {
-                self.context
-                    .store
-                    .add_group_member(&group_id, store_recipient.id)
-            })?;
-            let member_uuid = store_recipient
-                .aci
-                .as_ref()
-                .and_then(|s| Uuid::parse_str(s).ok())
-                .unwrap_or(Uuid::nil());
-            group_members.push(crate::types::GroupMember {
-                uuid: member_uuid,
-                role: crate::types::GroupMemberRole::Member,
-                joined_at_revision: 0,
-            });
-        }
-
-        // Build a proper Group protobuf for the server
-        let title_blob = signal_rs_protos::GroupAttributeBlob {
-            content: Some(signal_rs_protos::group_attribute_blob::Content::Title(
-                name.to_string(),
-            )),
-        };
-        let group_proto = signal_rs_protos::Group {
-            public_key: Some(master_key.to_vec()),
-            title: Some(prost::Message::encode_to_vec(&title_blob)),
-            access_control: Some(signal_rs_protos::AccessControl {
-                attributes: Some(signal_rs_protos::access_control::AccessRequired::Member as i32),
-                members: Some(signal_rs_protos::access_control::AccessRequired::Member as i32),
-                add_from_invite_link: Some(
-                    signal_rs_protos::access_control::AccessRequired::Unsatisfiable as i32,
-                ),
-            }),
-            version: Some(0),
-            ..Default::default()
-        };
-        let group_bytes = prost::Message::encode_to_vec(&group_proto);
-
-        // Upload the group to the server
-        let http = self.build_http_client().await?;
-        let groups_api = signal_rs_service::api::groups_v2::GroupsV2Api::new(&http);
-        if let Err(e) = groups_api.create_group(&group_bytes).await {
-            debug!("group creation API call failed (non-fatal, local group created): {e}");
-        }
-
-        let group_id_b64 = base64::engine::general_purpose::STANDARD.encode(group_id);
-        let group = Group {
-            id: group_id_b64,
-            name: name.to_string(),
-            description: None,
-            members: group_members,
-            revision: 0,
-            invite_link_enabled: false,
-            disappearing_messages_timer: 0,
-        };
-
-        info!(db_id = db_group_id, "group created");
-        Ok(group)
+        Err(groups_not_implemented())
     }
 
     async fn update_group(
         &self,
-        group_id: &str,
-        name: Option<&str>,
-        description: Option<&str>,
-        avatar_path: Option<&str>,
-        add_members: &[RecipientIdentifier],
-        remove_members: &[RecipientIdentifier],
-        add_admins: &[RecipientIdentifier],
-        remove_admins: &[RecipientIdentifier],
+        _group_id: &str,
+        _name: Option<&str>,
+        _description: Option<&str>,
+        _avatar_path: Option<&str>,
+        _add_members: &[RecipientIdentifier],
+        _remove_members: &[RecipientIdentifier],
+        _add_admins: &[RecipientIdentifier],
+        _remove_admins: &[RecipientIdentifier],
     ) -> Result<Group> {
-        info!(group_id, "updating group");
-
-        if let Some(path) = avatar_path {
-            debug!(
-                path,
-                "avatar_path provided; avatar upload not yet implemented"
-            );
-        }
-
-        let group_id_bytes = base64::engine::general_purpose::STANDARD
-            .decode(group_id)
-            .map_err(|e| ManagerError::InvalidGroup(format!("invalid base64: {e}")))?;
-
-        let stored_group = tokio::task::block_in_place(|| {
-            self.context.store.get_group_by_group_id(&group_id_bytes)
-        })?;
-        let stored_group =
-            stored_group.ok_or_else(|| ManagerError::InvalidGroup(group_id.to_string()))?;
-
-        // Derive secret params for encrypting UUIDs in GroupChange.Actions
-        let master_key =
-            signal_rs_service::groups::GroupMasterKey::from_bytes(&stored_group.master_key)
-                .map_err(|e| ManagerError::InvalidGroup(format!("bad master key: {e}")))?;
-        let secret_params = master_key.derive_secret_params();
-
-        // Build GroupChange.Actions protobuf
-        let mut actions = signal_rs_protos::group_change::Actions {
-            source_service_id: None,
-            revision: None,
-            add_members: Vec::new(),
-            delete_members: Vec::new(),
-            modify_member_roles: Vec::new(),
-            modify_member_profile_keys: Vec::new(),
-            add_pending_members: Vec::new(),
-            delete_pending_members: Vec::new(),
-            promote_pending_members: Vec::new(),
-            modify_title: None,
-            modify_avatar: None,
-            modify_disappearing_messages_timer: None,
-            modify_attributes_access: None,
-            modify_member_access: None,
-            modify_add_from_invite_link_access: None,
-            add_requesting_members: Vec::new(),
-            delete_requesting_members: Vec::new(),
-            promote_requesting_members: Vec::new(),
-            modify_invite_link_password: None,
-            modify_description: None,
-            modify_announcements_only: None,
-            add_banned_members: Vec::new(),
-            delete_banned_members: Vec::new(),
-            promote_pending_pni_aci_members: Vec::new(),
-        };
-
-        // Add members
-        for member in add_members {
-            let store_recipient = tokio::task::block_in_place(|| self.resolve_recipient(member))?;
-            tokio::task::block_in_place(|| {
-                self.context
-                    .store
-                    .add_group_member(&group_id_bytes, store_recipient.id)
-            })?;
-
-            let member_uuid = self.resolve_recipient_uuid(member).await?;
-            let encrypted_user_id =
-                crate::helpers::group::encrypt_uuid_with_params(&secret_params, &member_uuid);
-            let member_proto = signal_rs_protos::Member {
-                user_id: Some(encrypted_user_id),
-                role: Some(signal_rs_protos::member::Role::Default as i32),
-                profile_key: None,
-                presentation: None,
-                joined_at_version: None,
-            };
-            actions
-                .add_members
-                .push(signal_rs_protos::group_change::actions::AddMemberAction {
-                    added: Some(member_proto),
-                    join_from_invite_link: Some(false),
-                });
-        }
-
-        // Remove members
-        for member in remove_members {
-            let store_recipient = tokio::task::block_in_place(|| self.resolve_recipient(member))?;
-            tokio::task::block_in_place(|| {
-                self.context
-                    .store
-                    .remove_group_member(&group_id_bytes, store_recipient.id)
-            })?;
-
-            let member_uuid = self.resolve_recipient_uuid(member).await?;
-            let encrypted_user_id =
-                crate::helpers::group::encrypt_uuid_with_params(&secret_params, &member_uuid);
-            actions.delete_members.push(
-                signal_rs_protos::group_change::actions::DeleteMemberAction {
-                    deleted_user_id: Some(encrypted_user_id),
-                },
-            );
-        }
-
-        // Promote members to admin
-        for admin in add_admins {
-            let admin_uuid = self.resolve_recipient_uuid(admin).await?;
-            let encrypted_user_id =
-                crate::helpers::group::encrypt_uuid_with_params(&secret_params, &admin_uuid);
-            actions.modify_member_roles.push(
-                signal_rs_protos::group_change::actions::ModifyMemberRoleAction {
-                    user_id: Some(encrypted_user_id),
-                    role: Some(signal_rs_protos::member::Role::Administrator as i32),
-                },
-            );
-        }
-
-        // Demote admins to default member
-        for admin in remove_admins {
-            let admin_uuid = self.resolve_recipient_uuid(admin).await?;
-            let encrypted_user_id =
-                crate::helpers::group::encrypt_uuid_with_params(&secret_params, &admin_uuid);
-            actions.modify_member_roles.push(
-                signal_rs_protos::group_change::actions::ModifyMemberRoleAction {
-                    user_id: Some(encrypted_user_id),
-                    role: Some(signal_rs_protos::member::Role::Default as i32),
-                },
-            );
-        }
-
-        // Modify title
-        if let Some(new_name) = name {
-            let encrypted_title = master_key
-                .encrypt_title(new_name)
-                .unwrap_or_else(|_| new_name.as_bytes().to_vec());
-            actions.modify_title =
-                Some(signal_rs_protos::group_change::actions::ModifyTitleAction {
-                    title: Some(encrypted_title),
-                });
-        }
-
-        // Submit changes to the server
-        let actions_bytes = prost::Message::encode_to_vec(&actions);
-        let http = self.build_http_client().await?;
-        let groups_api = signal_rs_service::api::groups_v2::GroupsV2Api::new(&http);
-        if let Err(e) = groups_api.modify_group(&actions_bytes).await {
-            debug!("group modification API call failed (non-fatal): {e}");
-        }
-
-        // Build the current member list from the store
-        let store_members =
-            tokio::task::block_in_place(|| self.context.store.list_group_members(&group_id_bytes))?;
-        let members = self.build_group_member_list(&store_members).await;
-
-        let result = Group {
-            id: group_id.to_string(),
-            name: name.unwrap_or_default().to_string(),
-            description: description.map(|s| s.to_string()),
-            members,
-            revision: 0,
-            invite_link_enabled: false,
-            disappearing_messages_timer: 0,
-        };
-
-        info!("group updated");
-        Ok(result)
+        Err(groups_not_implemented())
     }
 
-    async fn join_group(&self, invite_link: &str) -> Result<Group> {
-        info!(invite_link, "joining group via invite link");
-
-        // Extract the invite link password from the URL
-        // Signal invite links look like: https://signal.group/#<base64-encoded data>
-        let fragment = invite_link
-            .split('#')
-            .nth(1)
-            .ok_or_else(|| ManagerError::InvalidGroup("invalid invite link format".into()))?;
-
-        let invite_data = base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(fragment)
-            .map_err(|e| ManagerError::InvalidGroup(format!("invalid invite link data: {e}")))?;
-
-        let http = self.build_http_client().await?;
-        let groups_api = signal_rs_service::api::groups_v2::GroupsV2Api::new(&http);
-
-        // Get join info from the server
-        let _join_info = groups_api.get_group_join_info(&invite_data).await?;
-
-        // Create a local group entry
-        let group_id: [u8; 32] = rand::random();
-        let distribution_id = Uuid::new_v4();
-
-        // Parse the invite data as a GroupInviteLink-like structure.
-        // The invite link fragment contains the master key (first 32 bytes)
-        // and an invite link password. Parse the data as a Group protobuf
-        // to extract the master key properly.
-        let master_key = if let Ok(group_proto) =
-            <signal_rs_protos::Group as prost::Message>::decode(invite_data.as_slice())
-        {
-            group_proto.public_key.unwrap_or_else(|| {
-                // Fallback: use invite_data directly if Group decode succeeds
-                // but has no public_key field
-                if invite_data.len() >= 32 {
-                    invite_data[..32].to_vec()
-                } else {
-                    let mut key = vec![0u8; 32];
-                    let len = invite_data.len().min(32);
-                    key[..len].copy_from_slice(&invite_data[..len]);
-                    key
-                }
-            })
-        } else {
-            // Fallback for when protobuf decode fails: treat the first 32
-            // bytes as the master key (legacy format)
-            if invite_data.len() >= 32 {
-                invite_data[..32].to_vec()
-            } else {
-                let mut key = vec![0u8; 32];
-                let len = invite_data.len().min(32);
-                key[..len].copy_from_slice(&invite_data[..len]);
-                key
-            }
-        };
-
-        tokio::task::block_in_place(|| {
-            self.context
-                .store
-                .insert_group(&group_id, &master_key, distribution_id.as_bytes())
-        })?;
-
-        // Add self as a member
-        let self_uuid = self.get_self_uuid().await?;
-        let self_recipient = tokio::task::block_in_place(|| {
-            self.context
-                .store
-                .get_or_create_recipient(&self_uuid.to_string())
-        })?;
-        tokio::task::block_in_place(|| {
-            self.context
-                .store
-                .add_group_member(&group_id, self_recipient.id)
-        })?;
-
-        let group_id_b64 = base64::engine::general_purpose::STANDARD.encode(group_id);
-        let group = Group {
-            id: group_id_b64,
-            name: String::new(),
-            description: None,
-            members: vec![crate::types::GroupMember {
-                uuid: self_uuid,
-                role: crate::types::GroupMemberRole::Member,
-                joined_at_revision: 0,
-            }],
-            revision: 0,
-            invite_link_enabled: false,
-            disappearing_messages_timer: 0,
-        };
-
-        info!("joined group");
-        Ok(group)
+    async fn join_group(&self, _invite_link: &str) -> Result<Group> {
+        Err(groups_not_implemented())
     }
 
-    async fn quit_group(&self, group_id: &str) -> Result<()> {
-        info!(group_id, "quitting group");
-
-        let group_id_bytes = base64::engine::general_purpose::STANDARD
-            .decode(group_id)
-            .map_err(|e| ManagerError::InvalidGroup(format!("invalid base64: {e}")))?;
-
-        let group = tokio::task::block_in_place(|| {
-            self.context.store.get_group_by_group_id(&group_id_bytes)
-        })?;
-        let group = group.ok_or_else(|| ManagerError::InvalidGroup(group_id.to_string()))?;
-
-        // Remove self from the group on the server
-        let http = self.build_http_client().await?;
-        let groups_api = signal_rs_service::api::groups_v2::GroupsV2Api::new(&http);
-        // A full implementation would send a GroupChange.Actions with a DeleteMember action
-        if let Err(e) = groups_api.modify_group(&group.master_key).await {
-            debug!("group leave API call failed (non-fatal): {e}");
-        }
-
-        // Remove self from local group membership
-        let self_uuid = self.get_self_uuid().await?;
-        let self_recipient = tokio::task::block_in_place(|| {
-            self.context
-                .store
-                .get_or_create_recipient(&self_uuid.to_string())
-        })?;
-        tokio::task::block_in_place(|| {
-            self.context
-                .store
-                .remove_group_member(&group_id_bytes, self_recipient.id)
-        })?;
-
-        info!("left group");
-        Ok(())
+    async fn quit_group(&self, _group_id: &str) -> Result<()> {
+        Err(groups_not_implemented())
     }
 
     async fn delete_group(&self, group_id: &str) -> Result<()> {
