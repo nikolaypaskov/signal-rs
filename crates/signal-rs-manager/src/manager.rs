@@ -296,11 +296,11 @@ impl Default for AccountConfiguration {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, tabled::Tabled)]
 pub struct RecipientInfo {
     pub uuid: Uuid,
-    #[tabled(display_with = "display_opt")]
+    #[tabled(display = "display_opt")]
     pub number: Option<String>,
-    #[tabled(display_with = "display_opt")]
+    #[tabled(display = "display_opt")]
     pub username: Option<String>,
-    #[tabled(display_with = "display_opt")]
+    #[tabled(display = "display_opt")]
     pub profile_name: Option<String>,
     pub is_blocked: bool,
 }

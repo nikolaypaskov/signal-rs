@@ -85,7 +85,7 @@ pub struct Device {
     /// The device ID.
     pub id: u32,
     /// The device name (decrypted).
-    #[tabled(display_with = "display_option")]
+    #[tabled(display = "display_option")]
     pub name: Option<String>,
     /// When the device was created (Unix millis).
     pub created: u64,
@@ -116,10 +116,10 @@ pub struct Group {
     /// The group title.
     pub name: String,
     /// The group description.
-    #[tabled(display_with = "display_option")]
+    #[tabled(display = "display_option")]
     pub description: Option<String>,
     /// The group members.
-    #[tabled(display_with = "display_member_count")]
+    #[tabled(display = "display_member_count")]
     pub members: Vec<GroupMember>,
     /// The group revision number.
     pub revision: u32,
@@ -165,7 +165,7 @@ pub struct Identity {
     /// The recipient's ACI UUID.
     pub address: Uuid,
     /// The trust level.
-    #[tabled(display_with = "display_trust_level")]
+    #[tabled(display = "display_trust_level")]
     pub trust_level: TrustLevel,
     /// The safety number fingerprint (displayable string).
     pub fingerprint: String,
@@ -243,5 +243,105 @@ fn display_trust_level(level: &TrustLevel) -> String {
         TrustLevel::Untrusted => "UNTRUSTED".to_string(),
         TrustLevel::TrustedUnverified => "TRUSTED_UNVERIFIED".to_string(),
         TrustLevel::TrustedVerified => "TRUSTED_VERIFIED".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod table_rendering_tests {
+    use super::*;
+    use crate::manager::{AccountConfiguration, RecipientInfo};
+
+    fn render<T: tabled::Tabled>(values: &[T]) -> String {
+        tabled::Table::new(values).to_string()
+    }
+
+    fn tables() -> Vec<String> {
+        let devices = [
+            Device {
+                id: 1,
+                name: Some("Phone".into()),
+                created: 1_700_000_000_000,
+                last_seen: 1_700_000_000_001,
+            },
+            Device {
+                id: 2,
+                name: None,
+                created: 0,
+                last_seen: 0,
+            },
+        ];
+        let member = |n: u128, role| GroupMember {
+            uuid: Uuid::from_u128(n),
+            role,
+            joined_at_revision: 0,
+        };
+        let groups = [Group {
+            id: "g1".into(),
+            name: "Friends".into(),
+            description: None,
+            members: vec![
+                member(1, GroupMemberRole::Administrator),
+                member(2, GroupMemberRole::Member),
+            ],
+            revision: 3,
+            invite_link_enabled: false,
+            disappearing_messages_timer: 0,
+        }];
+        let identities = [Identity {
+            address: Uuid::from_u128(1),
+            trust_level: TrustLevel::TrustedVerified,
+            fingerprint: "05ab".into(),
+            added: 42,
+        }];
+        let recipients = [RecipientInfo {
+            uuid: Uuid::from_u128(2),
+            number: Some("+15550100".into()),
+            username: None,
+            profile_name: Some("Ana".into()),
+            is_blocked: true,
+        }];
+        let config = [AccountConfiguration::default()];
+        vec![
+            render(&devices),
+            render(&groups),
+            render(&identities),
+            render(&recipients),
+            render(&config),
+        ]
+    }
+
+    /// The CLI tables as tabled 0.17 rendered them, before the upgrade to 0.22.
+    const EXPECTED: &str = "\
++----+-------+---------------+---------------+\n\
+| id | name  | created       | last_seen     |\n\
++----+-------+---------------+---------------+\n\
+| 1  | Phone | 1700000000000 | 1700000000001 |\n\
++----+-------+---------------+---------------+\n\
+| 2  |       | 0             | 0             |\n\
++----+-------+---------------+---------------+\n\
++----+---------+-------------+---------+----------+---------------------+-----------------------------+\n\
+| id | name    | description | members | revision | invite_link_enabled | disappearing_messages_timer |\n\
++----+---------+-------------+---------+----------+---------------------+-----------------------------+\n\
+| g1 | Friends |             | 2       | 3        | false               | 0                           |\n\
++----+---------+-------------+---------+----------+---------------------+-----------------------------+\n\
++--------------------------------------+------------------+-------------+-------+\n\
+| address                              | trust_level      | fingerprint | added |\n\
++--------------------------------------+------------------+-------------+-------+\n\
+| 00000000-0000-0000-0000-000000000001 | TRUSTED_VERIFIED | 05ab        | 42    |\n\
++--------------------------------------+------------------+-------------+-------+\n\
++--------------------------------------+-----------+----------+--------------+------------+\n\
+| uuid                                 | number    | username | profile_name | is_blocked |\n\
++--------------------------------------+-----------+----------+--------------+------------+\n\
+| 00000000-0000-0000-0000-000000000002 | +15550100 |          | Ana          | true       |\n\
++--------------------------------------+-----------+----------+--------------+------------+\n\
++---------------+-------------------+----------------------------------+---------------+\n\
+| read_receipts | typing_indicators | unidentified_delivery_indicators | link_previews |\n\
++---------------+-------------------+----------------------------------+---------------+\n\
+| true          | true              | false                            | true          |\n\
++---------------+-------------------+----------------------------------+---------------+";
+
+    #[test]
+    fn tables_render_unchanged() {
+        assert_eq!(tables().join("\n"), EXPECTED);
     }
 }

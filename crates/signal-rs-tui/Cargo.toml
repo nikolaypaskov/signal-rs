@@ -3,6 +3,9 @@ name = "signal-rs-tui"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description.workspace = true
 
 [[bin]]
 name = "signal-rs-tui"
@@ -19,15 +22,12 @@ clap = { workspace = true }
 ratatui = { workspace = true }
 crossterm = { workspace = true }
 tokio = { workspace = true }
-serde = { workspace = true }
 serde_json = { workspace = true }
 color-eyre = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 directories = { workspace = true }
-nucleo = { workspace = true }
 arboard = { workspace = true }
 unicode-width = { workspace = true }
-unicode-segmentation = { workspace = true }
 uuid = { workspace = true }
 zkgroup = { workspace = true }
