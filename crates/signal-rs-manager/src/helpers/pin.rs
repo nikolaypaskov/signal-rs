@@ -1,18 +1,19 @@
-//! PIN helper -- registration lock PIN and SVR2 management.
+//! PIN helper -- registration lock PIN.
 //!
 //! Responsible for:
 //! - Setting, changing, and removing the registration lock PIN
-//! - Interacting with Secure Value Recovery v2 (SVR2) for master key backup/restore
 //! - Deriving master key from PIN via Argon2
+//!
+//! Backing the master key up to Secure Value Recovery (SVR) needs an
+//! attested connection and returns with task 6.6.
 //! - Enabling/disabling registration lock on the server
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use hkdf::Hkdf;
 use sha2::Sha256;
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 
 use signal_rs_service::api::account::AccountApi;
-use signal_rs_service::api::svr2::{Svr2Api, Svr2AuthCredentials, Svr2RestoreResponse};
 use signal_rs_store::Database;
 use signal_rs_store::database::account_keys;
 
@@ -41,23 +42,11 @@ impl PinHelper {
     /// 2. Derives a hash using Argon2id
     /// 3. Derives a master key from the PIN
     /// 4. Derives a registration lock token from the PIN hash
-    /// 5. Attempts to back up the master key to SVR2 (if api provided)
-    /// 6. Enables registration lock on the server
+    /// 5. Enables registration lock on the server
     pub async fn set_pin(
         &self,
         db: &Database,
         _account_api: &AccountApi<'_>,
-        pin: &str,
-    ) -> Result<()> {
-        self.set_pin_with_svr2(db, _account_api, None, pin).await
-    }
-
-    /// Set or change the registration lock PIN with optional SVR2 backup.
-    pub async fn set_pin_with_svr2(
-        &self,
-        db: &Database,
-        _account_api: &AccountApi<'_>,
-        svr2_api: Option<&Svr2Api<'_>>,
         pin: &str,
     ) -> Result<()> {
         debug!("setting registration lock PIN");
@@ -88,19 +77,8 @@ impl PinHelper {
         let reg_lock_token_hex = hex::encode(&reg_lock_token);
         db.set_kv_blob(REG_LOCK_TOKEN_KEY, reg_lock_token_hex.as_bytes())?;
 
-        // Attempt to back up the master key to SVR2
-        if let Some(svr2) = svr2_api {
-            match svr2.backup(&normalized_pin, &master_key).await {
-                Ok(_response) => {
-                    info!("master key backed up to SVR2 successfully");
-                }
-                Err(e) => {
-                    warn!(error = %e, "SVR2 backup failed (PIN set locally, SVR2 backup pending)");
-                }
-            }
-        } else {
-            info!("registration lock PIN set (SVR2 backup not available)");
-        }
+        // Backing the master key up to SVR2 needs an attested connection
+        // (task 6.6); until then the PIN is local only.
 
         info!("registration lock PIN set");
         Ok(())
@@ -110,29 +88,7 @@ impl PinHelper {
     ///
     /// Disables the registration lock on the server and removes the local PIN hash.
     pub async fn remove_pin(&self, db: &Database, _account_api: &AccountApi<'_>) -> Result<()> {
-        self.remove_pin_with_svr2(db, _account_api, None).await
-    }
-
-    /// Remove the registration lock PIN with optional SVR2 data deletion.
-    pub async fn remove_pin_with_svr2(
-        &self,
-        db: &Database,
-        _account_api: &AccountApi<'_>,
-        svr2_api: Option<&Svr2Api<'_>>,
-    ) -> Result<()> {
         debug!("removing registration lock PIN");
-
-        // Delete data from SVR2
-        if let Some(svr2) = svr2_api {
-            match svr2.delete().await {
-                Ok(_) => {
-                    info!("SVR2 data deleted successfully");
-                }
-                Err(e) => {
-                    warn!(error = %e, "SVR2 delete failed");
-                }
-            }
-        }
 
         // Remove local PIN hash and registration lock token
         db.delete_kv(PIN_HASH_KEY)?;
@@ -167,48 +123,6 @@ impl PinHelper {
 
         info!("PIN verified successfully");
         Ok(master_key)
-    }
-
-    /// Restore the master key from SVR2 using a PIN.
-    ///
-    /// Used during re-registration when the account has a registration lock.
-    /// The `auth_credentials` are provided by the server in the 423 response.
-    pub async fn restore_from_svr2(
-        &self,
-        db: &Database,
-        svr2_api: &Svr2Api<'_>,
-        auth_credentials: &Svr2AuthCredentials,
-        pin: &str,
-    ) -> Result<Vec<u8>> {
-        debug!("restoring master key from SVR2");
-
-        let normalized_pin = normalize_pin(pin);
-
-        match svr2_api.restore(auth_credentials, &normalized_pin).await {
-            Ok(response) => match response {
-                Svr2RestoreResponse::Success { master_key } => {
-                    // Store the restored master key locally
-                    db.set_kv_blob(account_keys::MASTER_KEY, &master_key)?;
-
-                    // Re-derive and store the PIN hash
-                    let pin_hash = derive_pin_hash(&normalized_pin)?;
-                    db.set_kv_blob(PIN_HASH_KEY, &pin_hash)?;
-
-                    info!("master key restored from SVR2");
-                    Ok(master_key)
-                }
-                Svr2RestoreResponse::PinMismatch { tries_remaining } => Err(ManagerError::Other(
-                    format!("incorrect PIN ({tries_remaining} attempts remaining)"),
-                )),
-                Svr2RestoreResponse::Missing => Err(ManagerError::Other(
-                    "no SVR2 data found for the given credentials".into(),
-                )),
-                other => Err(ManagerError::Other(format!(
-                    "SVR2 restore failed: {other:?}"
-                ))),
-            },
-            Err(e) => Err(ManagerError::Service(e)),
-        }
     }
 
     /// Get the stored registration lock token, if any.
