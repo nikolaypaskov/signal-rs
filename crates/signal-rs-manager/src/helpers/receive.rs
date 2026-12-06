@@ -262,6 +262,17 @@ impl ReceiveHelper {
         }
 
         if let Some(ref sync_message) = content.sync_message {
+            // Sync messages come from our own other devices. Accepted from
+            // anyone else, they would let a contact write into our history
+            // as "You" or change our state.
+            if !is_from_own_account(db, &source_uuid_str)? {
+                warn!(
+                    source = %source_uuid_str,
+                    "dropping sync message that did not come from our own account"
+                );
+                return Ok(None);
+            }
+
             // Handle contacts sync: parse ContactDetails records from the blob
             if let Some(ref contacts) = sync_message.contacts {
                 debug!(
@@ -857,4 +868,15 @@ impl ReceiveHelper {
         info!(timestamp, "sync transcript stored");
         Ok(Some(message))
     }
+}
+
+/// Whether `source` (an envelope's source service ID) is our own ACI.
+///
+/// An unknown source, a PNI, or an account without a stored ACI is not.
+fn is_from_own_account(db: &Database, source: &str) -> Result<bool> {
+    let own_aci = db.get_kv_string(signal_rs_store::database::account_keys::ACI_UUID)?;
+    Ok(match (own_aci, Uuid::parse_str(source)) {
+        (Some(own), Ok(source)) => Uuid::parse_str(&own).is_ok_and(|own| own == source),
+        _ => false,
+    })
 }

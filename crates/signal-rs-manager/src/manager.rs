@@ -5022,4 +5022,78 @@ mod authentication_tests {
             .unwrap();
         assert_eq!(messages.len(), 1);
     }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn sync_messages_are_accepted_only_from_our_own_account() {
+        let own_aci = Uuid::from_u128(7);
+        let transcript = signal_rs_protos::Content {
+            sync_message: Some(signal_rs_protos::SyncMessage {
+                sent: Some(signal_rs_protos::sync_message::Sent {
+                    destination_service_id: Some(Uuid::from_u128(5).to_string()),
+                    timestamp: Some(1),
+                    message: Some(signal_rs_protos::DataMessage {
+                        body: Some("written as You".into()),
+                        timestamp: Some(1),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+        .encode_to_vec();
+        let from = |source: Option<String>| {
+            signal_rs_protos::Envelope {
+                r#type: Some(8),
+                source_service_id: source,
+                source_device: Some(2),
+                timestamp: Some(1),
+                content: Some(transcript.clone()),
+                ..Default::default()
+            }
+            .encode_to_vec()
+        };
+        let store_with_aci = |aci: Option<Uuid>| {
+            let store = Database::open_in_memory().unwrap();
+            if let Some(aci) = aci {
+                store
+                    .set_kv_string(account_keys::ACI_UUID, &aci.to_string())
+                    .unwrap();
+            }
+            store
+        };
+        let helper = crate::helpers::receive::ReceiveHelper::new();
+
+        let rejected = [
+            ("another account", Some(own_aci), Some(SENDER.to_string())),
+            ("an unknown source", Some(own_aci), None),
+            ("our own PNI", Some(own_aci), Some(format!("PNI:{own_aci}"))),
+            ("an account with no ACI", None, Some(own_aci.to_string())),
+        ];
+        for (case, aci, source) in rejected {
+            let store = store_with_aci(aci);
+            let messages = helper
+                .process_incoming(&store, &[from(source)])
+                .await
+                .unwrap();
+            assert!(
+                messages.is_empty(),
+                "sync message from {case} produced a message"
+            );
+            assert!(
+                store.list_threads().unwrap().is_empty(),
+                "sync message from {case} was stored"
+            );
+        }
+
+        // From our own account, the transcript is stored as our message.
+        let store = store_with_aci(Some(own_aci));
+        let messages = helper
+            .process_incoming(&store, &[from(Some(own_aci.to_string()))])
+            .await
+            .unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(store.list_threads().unwrap().len(), 1);
+    }
 }
