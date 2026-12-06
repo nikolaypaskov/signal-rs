@@ -16,7 +16,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 license = "AGPL-3.0-only"
-description = "A 100% Rust implementation of a Signal messenger client"
+description = "An experimental Signal messenger client written in Rust"
 repository = "https://github.com/nikolaypaskov/signal-rs"
 
 [workspace.dependencies]
