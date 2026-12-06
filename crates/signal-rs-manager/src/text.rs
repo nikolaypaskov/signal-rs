@@ -8,7 +8,7 @@
 //! [`sanitize_line`] removes them before the text is shown.
 
 /// The largest index no greater than `index` that is a character boundary
-/// of `s`. (`str::floor_char_boundary` needs a newer Rust than 1.88.)
+/// of `s`. (`str::floor_char_boundary` needs a newer Rust than our minimum.)
 pub fn floor_char_boundary(s: &str, index: usize) -> usize {
     if index >= s.len() {
         return s.len();

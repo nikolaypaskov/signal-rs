@@ -31,7 +31,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
         with:
-          toolchain: "1.88"
+          toolchain: "1.89"
           components: clippy, rustfmt
 
       # Checks that need no compilation run first.
@@ -75,7 +75,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
         with:
-          toolchain: "1.88"
+          toolchain: "1.89"
 
       - name: Install build dependencies
         run: sudo apt-get update && sudo apt-get install -y cmake protobuf-compiler lld
@@ -104,7 +104,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
         with:
-          toolchain: "1.88"
+          toolchain: "1.89"
 
       - name: Install build dependencies
         run: brew install cmake protobuf

@@ -13,8 +13,4 @@ ignore = [
     { id = "RUSTSEC-2026-0207", reason = "libcrux-sha3 via libsignal v0.87.4; cleared by upgrading libsignal" },
     { id = "RUSTSEC-2026-0208", reason = "libcrux-sha3 via libsignal v0.87.4; cleared by upgrading libsignal" },
     { id = "RUSTSEC-2026-0212", reason = "libcrux-secrets via libsignal v0.87.4; cleared by upgrading libsignal" },
-    # SQLite before 3.54.0, bundled through rusqlite 0.32's SQLCipher. Exposure
-    # needs a crafted database and -wal pair in our own data directory. The
-    # fixed SQLCipher build arrives with rusqlite 0.43, which needs Rust 1.89.
-    { id = "RUSTSEC-2026-0459", reason = "bundled SQLCipher; needs rusqlite >= 0.43 and Rust 1.89" },
 ]
