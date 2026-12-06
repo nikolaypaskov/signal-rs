@@ -65,11 +65,7 @@ pub async fn execute(args: SearchArgs, global: &GlobalOpts) -> Result<()> {
     println!("Found {} result(s) for '{}':\n", results.len(), args.query);
 
     for msg in &results {
-        let sender_name = msg
-            .sender_id
-            .and_then(|sid| db.get_recipient_by_id(sid).ok().flatten())
-            .map(|r| r.display_name())
-            .unwrap_or_else(|| "You".to_string());
+        let sender_name = db.sender_display_name(msg);
 
         let ts = format_timestamp_millis(msg.timestamp);
         let body = msg.body.as_deref().unwrap_or("");

@@ -82,6 +82,25 @@ impl Database {
         Ok(db)
     }
 
+    /// An in-memory database with only the migrations up to `version`
+    /// applied, to test upgrading from it.
+    #[cfg(test)]
+    pub(crate) fn in_memory_at_version(version: u32) -> Result<Self> {
+        let conn = Connection::open_in_memory()?;
+        Self::apply_key(&conn, "test")?;
+        let db = Self {
+            conn,
+            _instance_lock: None,
+        };
+        db.configure_pragmas()?;
+        let count = MIGRATIONS
+            .iter()
+            .take_while(|&&(v, _)| v <= version)
+            .count();
+        db.apply_migrations(&MIGRATIONS[..count])?;
+        Ok(db)
+    }
+
     /// Check whether a database file is unencrypted (plaintext SQLite).
     ///
     /// A standard SQLite file starts with the 16-byte header `"SQLite format 3\0"`.
@@ -168,6 +187,25 @@ impl Database {
             });
         }
 
+        // Rebuilding a table means dropping it, which with foreign keys on
+        // would run the ON DELETE actions of the tables that refer to it (and
+        // delete every reaction with the messages). `PRAGMA foreign_keys` has
+        // no effect inside a transaction, so it is switched off around the
+        // migrations, each migration is checked with foreign_key_check before
+        // it commits, and it is switched back on whatever happens.
+        self.conn.pragma_update(None, "foreign_keys", false)?;
+        let result = self.apply_pending_migrations(migrations, current);
+        let restored = self.conn.pragma_update(None, "foreign_keys", true);
+        result?;
+        restored?;
+
+        if current < supported {
+            info!(version = supported, "database migration complete");
+        }
+        Ok(())
+    }
+
+    fn apply_pending_migrations(&self, migrations: &[(u32, &str)], current: u32) -> Result<()> {
         for &(version, sql) in migrations {
             if version <= current {
                 continue;
@@ -182,13 +220,19 @@ impl Database {
             tx.execute_batch(sql).map_err(|e| {
                 StoreError::Migration(format!("failed to apply migration v{version}: {e}"))
             })?;
+            let violations: i64 =
+                tx.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |row| {
+                    row.get(0)
+                })?;
+            if violations > 0 {
+                return Err(StoreError::Migration(format!(
+                    "migration v{version} would leave {violations} broken foreign key references"
+                )));
+            }
             self.set_schema_version(version)?;
             tx.commit()?;
         }
 
-        if current < supported {
-            info!(version = supported, "database migration complete");
-        }
         Ok(())
     }
 
@@ -321,7 +365,7 @@ impl Database {
     ///
     /// Any other failure is an error: reading it as 0 would re-run every
     /// migration on a database that already has them.
-    fn get_schema_version(&self) -> Result<u32> {
+    pub(crate) fn get_schema_version(&self) -> Result<u32> {
         let version: Option<u32> = self
             .conn
             .query_row("SELECT version FROM _schema_version LIMIT 1", [], |row| {
@@ -548,10 +592,9 @@ mod tests {
         use signal_rs_protocol::ServiceIdKind;
         use signal_rs_protocol::stores::IdentityKeyStore;
 
-        let db = Database::open_in_memory().unwrap();
         // A database as version 3 left it: the manager wrote both ids as text,
         // which the protocol store could not read.
-        db.set_schema_version(3).unwrap();
+        let db = Database::in_memory_at_version(3).unwrap();
         db.set_kv_string(account_keys::REGISTRATION_ID, "12345")
             .unwrap();
         db.set_kv_string(account_keys::PNI_REGISTRATION_ID, "6789")
@@ -570,8 +613,7 @@ mod tests {
     fn a_registration_id_that_is_not_a_number_is_reported() {
         use signal_rs_protocol::ServiceIdKind;
 
-        let db = Database::open_in_memory().unwrap();
-        db.set_schema_version(3).unwrap();
+        let db = Database::in_memory_at_version(3).unwrap();
         db.set_kv_string(account_keys::REGISTRATION_ID, "garbage")
             .unwrap();
         db.migrate().unwrap();

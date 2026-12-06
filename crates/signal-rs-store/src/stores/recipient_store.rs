@@ -214,16 +214,42 @@ impl Database {
         })
     }
 
+    /// Our own recipient, created if needed; `None` until our ACI is known.
+    ///
+    /// Messages we send name it as their sender.
+    pub fn self_recipient(&self) -> Result<Option<Recipient>> {
+        match self.get_kv_string(crate::database::account_keys::ACI_UUID)? {
+            Some(aci) => self.get_or_create_recipient(&aci).map(Some),
+            None => Ok(None),
+        }
+    }
+
     /// Delete a recipient by ID.
+    ///
+    /// A recipient that messages or a conversation refer to is kept, and
+    /// this fails with [`StoreError::RecipientHasHistory`]: hide it instead.
     pub fn delete_recipient(&self, id: i64) -> Result<()> {
         debug!(id, "deleting recipient");
-        let affected = self
-            .conn()
-            .execute("DELETE FROM recipient WHERE _id = ?1", [id])?;
-        if affected == 0 {
-            return Err(StoreError::NotFound(format!("recipient with id {id}")));
-        }
-        Ok(())
+        self.write_transaction(|| {
+            // The schema refuses it too (ON DELETE RESTRICT), but SQLite
+            // reports that as a generic constraint failure.
+            let has_history: bool = self.conn().query_row(
+                "SELECT EXISTS (SELECT 1 FROM thread WHERE recipient_id = ?1)
+                     OR EXISTS (SELECT 1 FROM message WHERE sender_id = ?1)",
+                [id],
+                |row| row.get(0),
+            )?;
+            if has_history {
+                return Err(StoreError::RecipientHasHistory(id));
+            }
+            let affected = self
+                .conn()
+                .execute("DELETE FROM recipient WHERE _id = ?1", [id])?;
+            if affected == 0 {
+                return Err(StoreError::NotFound(format!("recipient with id {id}")));
+            }
+            Ok(())
+        })
     }
 
     /// Search recipients by matching against name, number, and username fields.
@@ -292,6 +318,9 @@ impl Database {
 
     /// Merge two recipients by moving all references from secondary to primary,
     /// then deleting the secondary recipient.
+    ///
+    /// If both have a conversation, the secondary's messages move into the
+    /// primary's; a message stored under both (same timestamp) is kept once.
     pub fn merge_recipients(&self, primary_id: i64, secondary_id: i64) -> Result<()> {
         debug!(primary_id, secondary_id, "merging recipients");
         self.write_transaction(|| {
@@ -300,11 +329,34 @@ impl Database {
                 "UPDATE message SET sender_id = ?1 WHERE sender_id = ?2",
                 rusqlite::params![primary_id, secondary_id],
             )?;
-            // Update thread recipient references.
-            self.conn().execute(
-                "UPDATE thread SET recipient_id = ?1 WHERE recipient_id = ?2",
-                rusqlite::params![primary_id, secondary_id],
-            )?;
+            // One conversation per recipient: fold the secondary's into the
+            // primary's when both exist.
+            let primary_thread: Option<i64> = self
+                .conn()
+                .query_row(
+                    "SELECT _id FROM thread WHERE recipient_id = ?1",
+                    [primary_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let secondary_thread: Option<i64> = self
+                .conn()
+                .query_row(
+                    "SELECT _id FROM thread WHERE recipient_id = ?1",
+                    [secondary_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            match (primary_thread, secondary_thread) {
+                (Some(keep), Some(merged)) => self.merge_threads(keep, merged)?,
+                (None, Some(_)) => {
+                    self.conn().execute(
+                        "UPDATE thread SET recipient_id = ?1 WHERE recipient_id = ?2",
+                        rusqlite::params![primary_id, secondary_id],
+                    )?;
+                }
+                _ => {}
+            }
             // Update group member references (delete duplicates first to avoid UNIQUE constraint).
             self.conn().execute(
                 "DELETE FROM group_v2_member
@@ -321,6 +373,48 @@ impl Database {
                 .execute("DELETE FROM recipient WHERE _id = ?1", [secondary_id])?;
             Ok(())
         })
+    }
+
+    /// Move the messages of thread `merged` into `keep` and delete `merged`.
+    /// A message both threads hold (same sender and timestamp) is kept once,
+    /// with the reactions of both copies.
+    fn merge_threads(&self, keep: i64, merged: i64) -> Result<()> {
+        // Reactions of a duplicate move to the copy that is kept (a sender's
+        // reaction already there wins), then the duplicate goes.
+        self.conn().execute(
+            "UPDATE OR IGNORE reaction SET message_id = (
+                 SELECT k._id FROM message k, message d
+                 WHERE d._id = reaction.message_id AND k.thread_id = ?1
+                   AND k.sender_id IS d.sender_id AND k.timestamp = d.timestamp)
+             WHERE message_id IN (
+                 SELECT d._id FROM message d JOIN message k
+                   ON k.thread_id = ?1 AND k.sender_id IS d.sender_id
+                  AND k.timestamp = d.timestamp
+                 WHERE d.thread_id = ?2)",
+            rusqlite::params![keep, merged],
+        )?;
+        self.conn().execute(
+            "DELETE FROM message WHERE thread_id = ?2 AND EXISTS (
+                 SELECT 1 FROM message k WHERE k.thread_id = ?1
+                   AND k.sender_id IS message.sender_id AND k.timestamp = message.timestamp)",
+            rusqlite::params![keep, merged],
+        )?;
+        self.conn().execute(
+            "UPDATE message SET thread_id = ?1 WHERE thread_id = ?2",
+            rusqlite::params![keep, merged],
+        )?;
+        self.conn().execute(
+            "UPDATE thread SET
+                 unread_count = unread_count + (SELECT unread_count FROM thread WHERE _id = ?2),
+                 last_message_timestamp = max(
+                     COALESCE(last_message_timestamp, 0),
+                     COALESCE((SELECT last_message_timestamp FROM thread WHERE _id = ?2), 0))
+             WHERE _id = ?1",
+            rusqlite::params![keep, merged],
+        )?;
+        self.conn()
+            .execute("DELETE FROM thread WHERE _id = ?1", [merged])?;
+        Ok(())
     }
 
     /// Upsert a recipient from a storage sync contact record.

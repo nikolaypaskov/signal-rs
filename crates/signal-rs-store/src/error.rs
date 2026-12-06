@@ -46,6 +46,20 @@ pub enum StoreError {
     )]
     InUse(std::path::PathBuf),
 
+    /// Messages or a conversation refer to the recipient, so deleting it
+    /// would lose their sender.
+    #[error("recipient {0} has conversation history and cannot be deleted; hide it instead")]
+    RecipientHasHistory(i64),
+
+    /// A message with this thread, sender and timestamp is already stored.
+    #[error("message already stored (thread {thread_id}, timestamp {timestamp})")]
+    DuplicateMessage {
+        /// The thread of the message.
+        thread_id: i64,
+        /// The message's sent timestamp.
+        timestamp: i64,
+    },
+
     /// The database could not be decrypted: the passphrase is wrong, or the
     /// file is not a signal-rs database (SQLCipher cannot tell these apart).
     #[error("wrong passphrase: could not decrypt database")]

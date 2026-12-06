@@ -8,9 +8,44 @@ use crate::database::Database;
 use crate::error::{Result, StoreError};
 use crate::models::message::{CallLogEntry, Message, MessageType, Reaction, ReactionSummary};
 
+/// A position in a thread, for loading the messages before it: see
+/// [`Database::get_messages_by_thread`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MessageCursor {
+    timestamp: i64,
+    id: i64,
+}
+
+impl MessageCursor {
+    /// Just before `message`: messages with the same timestamp and a lower
+    /// id still come before it.
+    pub fn before(message: &Message) -> Self {
+        Self::before_message(message.timestamp, message.id)
+    }
+
+    /// Just before the message with this timestamp and id.
+    pub fn before_message(timestamp: i64, id: i64) -> Self {
+        Self { timestamp, id }
+    }
+
+    /// Before every message sent at `timestamp` or later.
+    pub fn before_timestamp(timestamp: i64) -> Self {
+        Self {
+            timestamp,
+            id: i64::MIN,
+        }
+    }
+}
+
 /// Message store operations on the database.
 impl Database {
     /// Insert a new message and return its ID.
+    ///
+    /// `sender_id` is `None` for a message we sent: it is stored with our own
+    /// recipient as the sender and marked outgoing, so that reactions, edits
+    /// and deletes that name us as the author find it. Storing a second
+    /// message with the same thread, sender and timestamp fails with
+    /// [`StoreError::DuplicateMessage`].
     #[allow(clippy::too_many_arguments)]
     pub fn insert_message(
         &self,
@@ -40,6 +75,7 @@ impl Database {
     }
 
     /// Insert a new message with an optional expiration timestamp and return its ID.
+    /// See [`Database::insert_message`] for `sender_id`.
     #[allow(clippy::too_many_arguments)]
     pub fn insert_message_with_expiry(
         &self,
@@ -70,6 +106,7 @@ impl Database {
     }
 
     /// Insert a new message with all optional fields and return its ID.
+    /// See [`Database::insert_message`] for `sender_id`.
     #[allow(clippy::too_many_arguments)]
     pub fn insert_message_full(
         &self,
@@ -86,53 +123,89 @@ impl Database {
         mentions: Option<&str>,
     ) -> Result<i64> {
         debug!(thread_id, timestamp, ?expires_at, "inserting message");
-        self.conn().execute(
-            "INSERT INTO message (
-                thread_id, sender_id, timestamp, server_timestamp, body,
-                message_type, quote_id, expires_in, attachments_json, expires_at,
-                mentions
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-            rusqlite::params![
-                thread_id,
-                sender_id,
-                timestamp,
-                server_timestamp,
-                body,
-                message_type as i64,
-                quote_id,
-                expires_in,
-                attachments_json,
-                expires_at,
-                mentions,
-            ],
-        )?;
+        let self_id = self.self_recipient()?.map(|r| r.id);
+        let (sender_id, outgoing) = match sender_id {
+            None => (self_id, true),
+            Some(id) => (Some(id), Some(id) == self_id),
+        };
+        self.conn()
+            .execute(
+                "INSERT INTO message (
+                    thread_id, sender_id, outgoing, timestamp, server_timestamp, body,
+                    message_type, quote_id, expires_in, attachments_json, expires_at,
+                    mentions
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                rusqlite::params![
+                    thread_id,
+                    sender_id,
+                    outgoing,
+                    timestamp,
+                    server_timestamp,
+                    body,
+                    message_type as i64,
+                    quote_id,
+                    expires_in,
+                    attachments_json,
+                    expires_at,
+                    mentions,
+                ],
+            )
+            .map_err(|e| match e.sqlite_error() {
+                Some(err) if err.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE => {
+                    StoreError::DuplicateMessage {
+                        thread_id,
+                        timestamp,
+                    }
+                }
+                _ => e.into(),
+            })?;
         Ok(self.conn().last_insert_rowid())
     }
 
-    /// Get messages for a thread, ordered by timestamp ascending.
+    /// The name to show for the sender of `message`: "You" for a message we
+    /// sent, the contact's name, or "Unknown".
+    pub fn sender_display_name(&self, message: &Message) -> String {
+        if message.outgoing {
+            return "You".to_string();
+        }
+        message
+            .sender_id
+            .and_then(|id| self.get_recipient_by_id(id).ok().flatten())
+            .map(|r| r.display_name())
+            .unwrap_or_else(|| "Unknown".to_string())
+    }
+
+    /// Get messages for a thread, oldest first.
     ///
-    /// `limit` controls how many messages to return (most recent).
-    /// `before_timestamp` can be used for pagination.
+    /// Returns the newest `limit` messages, or with `before`, the newest
+    /// `limit` messages older than that position. Messages are ordered by
+    /// (timestamp, id), so paging does not skip messages that share a
+    /// timestamp.
     pub fn get_messages_by_thread(
         &self,
         thread_id: i64,
         limit: u32,
-        before_timestamp: Option<i64>,
+        before: Option<MessageCursor>,
     ) -> Result<Vec<Message>> {
-        debug!(thread_id, limit, "loading messages for thread");
+        debug!(thread_id, limit, ?before, "loading messages for thread");
 
-        let (sql, params): (&str, Vec<Box<dyn rusqlite::types::ToSql>>) = match before_timestamp {
-            Some(ts) => (
+        let (sql, params): (&str, Vec<Box<dyn rusqlite::types::ToSql>>) = match before {
+            Some(cursor) => (
                 "SELECT * FROM message
-                 WHERE thread_id = ?1 AND timestamp < ?2
-                 ORDER BY timestamp DESC
-                 LIMIT ?3",
-                vec![Box::new(thread_id), Box::new(ts), Box::new(limit as i64)],
+                 WHERE thread_id = ?1 AND (timestamp, _id) < (?2, ?3)
+                 ORDER BY timestamp DESC, _id DESC
+                 LIMIT ?4",
+                vec![
+                    Box::new(thread_id),
+                    Box::new(cursor.timestamp),
+                    Box::new(cursor.id),
+                    Box::new(limit as i64),
+                ],
             ),
             None => (
                 "SELECT * FROM message
                  WHERE thread_id = ?1
-                 ORDER BY timestamp DESC
+                 ORDER BY timestamp DESC, _id DESC
                  LIMIT ?2",
                 vec![Box::new(thread_id), Box::new(limit as i64)],
             ),
@@ -862,7 +935,7 @@ mod tests {
 
         // Pagination.
         let older = db
-            .get_messages_by_thread(thread.id, 10, Some(2000))
+            .get_messages_by_thread(thread.id, 10, Some(MessageCursor::before_timestamp(2000)))
             .unwrap();
         assert_eq!(older.len(), 1);
         assert_eq!(older[0].body.as_deref(), Some("hello"));

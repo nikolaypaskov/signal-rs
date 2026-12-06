@@ -44,8 +44,11 @@ pub struct Message {
     pub id: i64,
     /// The thread this message belongs to.
     pub thread_id: i64,
-    /// The sender's recipient ID (NULL for outgoing messages from self).
+    /// Who sent the message. For a message we sent, our own recipient; NULL
+    /// only if our account id was not yet known when it was stored.
     pub sender_id: Option<i64>,
+    /// Whether we sent the message (from this or another of our devices).
+    pub outgoing: bool,
     /// Client-side timestamp (milliseconds since epoch).
     pub timestamp: i64,
     /// Server-side timestamp (milliseconds since epoch).
@@ -81,6 +84,7 @@ impl Message {
             id: row.get("_id")?,
             thread_id: row.get("thread_id")?,
             sender_id: row.get("sender_id")?,
+            outgoing: row.get::<_, i64>("outgoing")? != 0,
             timestamp: row.get("timestamp")?,
             server_timestamp: row.get("server_timestamp")?,
             body: row.get("body")?,

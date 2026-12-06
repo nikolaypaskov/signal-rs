@@ -44,11 +44,24 @@ pub async fn execute(args: RemoveContactArgs, global: &GlobalOpts) -> Result<()>
             .map_err(|e| color_eyre::eyre::eyre!("failed to hide recipient: {e}"))?;
         eprintln!("Contact hidden.");
     } else {
-        tokio::task::block_in_place(|| {
-            manager.context().store.delete_recipient(store_recipient.id)
+        let deleted = tokio::task::block_in_place(|| {
+            match manager.context().store.delete_recipient(store_recipient.id) {
+                Ok(()) => Ok(true),
+                // Deleting it would lose the sender of its messages.
+                Err(signal_rs_store::StoreError::RecipientHasHistory(_)) => {
+                    let mut r = store_recipient.clone();
+                    r.hidden = true;
+                    manager.context().store.update_recipient(&r).map(|()| false)
+                }
+                Err(e) => Err(e),
+            }
         })
-        .map_err(|e| color_eyre::eyre::eyre!("failed to delete recipient: {e}"))?;
-        eprintln!("Contact removed.");
+        .map_err(|e| color_eyre::eyre::eyre!("failed to remove recipient: {e}"))?;
+        if deleted {
+            eprintln!("Contact removed.");
+        } else {
+            eprintln!("Contact hidden: it has conversation history, which is kept.");
+        }
     }
 
     Ok(())

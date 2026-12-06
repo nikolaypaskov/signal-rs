@@ -1578,8 +1578,8 @@ impl SignalManager for ManagerImpl {
         let quote = if let Some(qt) = quote_timestamp {
             tokio::task::block_in_place(|| -> Option<QuoteInfo> {
                 if let Ok(Some(msg)) = self.context.store.get_message_by_timestamp(qt as i64) {
-                    // Determine the author: if sender_id is set it's an incoming message,
-                    // otherwise it's our own outgoing message.
+                    // The author is the sender; our own messages name our own
+                    // recipient, or none if they were stored before our ACI was known.
                     let author = if let Some(sender_id) = msg.sender_id {
                         self.context
                             .store
