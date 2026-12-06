@@ -6,7 +6,8 @@
 
 use rusqlite::OptionalExtension;
 use signal_rs_protocol::{
-    Direction, IdentityKey, IdentityKeyPair, ProtocolAddress, ProtocolError, TrustLevel,
+    Direction, IdentityKey, IdentityKeyPair, ProtocolAddress, ProtocolError, ServiceIdKind,
+    TrustLevel,
 };
 use tracing::debug;
 
@@ -18,7 +19,6 @@ const _ACCOUNT_ID_TYPE_PNI: i64 = 1;
 
 /// Key-value store keys for local identity data.
 const KEY_IDENTITY_KEY_PAIR: &str = "identity_key_pair";
-const KEY_REGISTRATION_ID: &str = "registration_id";
 
 /// Map a `TrustLevel` to its integer representation in the database.
 fn trust_level_to_i64(level: TrustLevel) -> i64 {
@@ -30,6 +30,14 @@ fn trust_level_to_i64(level: TrustLevel) -> i64 {
 }
 
 /// Map an integer from the database to a `TrustLevel`.
+/// The key_value key holding the registration id of `kind`.
+fn registration_id_key(kind: ServiceIdKind) -> &'static str {
+    match kind {
+        ServiceIdKind::Aci => crate::database::account_keys::REGISTRATION_ID,
+        ServiceIdKind::Pni => crate::database::account_keys::PNI_REGISTRATION_ID,
+    }
+}
+
 fn trust_level_from_i64(value: i64) -> TrustLevel {
     match value {
         0 => TrustLevel::Untrusted,
@@ -58,18 +66,11 @@ impl signal_rs_protocol::stores::IdentityKeyStore for Database {
 
     fn get_local_registration_id(&self) -> Result<u32, ProtocolError> {
         debug!("loading local registration id");
-        let id: i64 = self
-            .conn()
-            .query_row(
-                "SELECT value FROM key_value WHERE key = ?1",
-                [KEY_REGISTRATION_ID],
-                |row| row.get(0),
-            )
+        self.get_registration_id(ServiceIdKind::Aci)
             .map_err(|e| {
                 ProtocolError::StorageError(format!("failed to load registration id: {e}"))
-            })?;
-
-        Ok(id as u32)
+            })?
+            .ok_or_else(|| ProtocolError::StorageError("no local registration id stored".into()))
     }
 
     fn save_identity(
@@ -234,13 +235,37 @@ impl Database {
         Ok(())
     }
 
-    /// Store the local registration ID in the key-value table.
-    pub fn set_registration_id(&self, id: u32) -> crate::error::Result<()> {
-        debug!(registration_id = id, "saving local registration id");
+    /// The local registration id of the ACI or the PNI, if one is stored.
+    ///
+    /// This and [`Database::set_registration_id`] are the only way to read
+    /// and write it: the value is an integer.
+    pub fn get_registration_id(&self, kind: ServiceIdKind) -> crate::error::Result<Option<u32>> {
+        let value: Option<i64> = self
+            .conn()
+            .query_row(
+                "SELECT value FROM key_value WHERE key = ?1",
+                [registration_id_key(kind)],
+                |row| row.get(0),
+            )
+            .optional()?;
+        value
+            .map(|v| {
+                u32::try_from(v).map_err(|_| {
+                    crate::error::StoreError::InvalidData(format!(
+                        "registration id out of range: {v}"
+                    ))
+                })
+            })
+            .transpose()
+    }
+
+    /// Store the local registration id of the ACI or the PNI.
+    pub fn set_registration_id(&self, kind: ServiceIdKind, id: u32) -> crate::error::Result<()> {
+        debug!(registration_id = id, ?kind, "saving local registration id");
         self.conn().execute(
             "INSERT INTO key_value (key, value) VALUES (?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            rusqlite::params![KEY_REGISTRATION_ID, id as i64],
+            rusqlite::params![registration_id_key(kind), i64::from(id)],
         )?;
         Ok(())
     }
@@ -312,7 +337,7 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let pair = IdentityKeyPair::generate();
         db.set_identity_key_pair(&pair).unwrap();
-        db.set_registration_id(42).unwrap();
+        db.set_registration_id(ServiceIdKind::Aci, 42).unwrap();
 
         let loaded_pair = db.get_identity_key_pair().unwrap();
         assert_eq!(pair.public_key(), loaded_pair.public_key());

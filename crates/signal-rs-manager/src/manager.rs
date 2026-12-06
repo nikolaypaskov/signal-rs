@@ -38,6 +38,8 @@ use crate::error::{ManagerError, Result};
 use crate::types::{Device, Group, Identity, Message, RecipientIdentifier, SendResult};
 
 #[cfg(test)]
+mod registration_id_tests;
+#[cfg(test)]
 mod unit_of_work_tests;
 
 // ---------------------------------------------------------------------------
@@ -544,6 +546,30 @@ impl ManagerImpl {
         }
     }
 
+    /// Store the local registration ids of the ACI and the PNI, through the
+    /// store's typed accessor (the protocol store reads them as integers).
+    fn save_registration_ids(&self, aci: u32, pni: u32) -> Result<()> {
+        self.context
+            .store
+            .set_registration_id(ServiceIdKind::Aci, aci)?;
+        self.context
+            .store
+            .set_registration_id(ServiceIdKind::Pni, pni)?;
+        Ok(())
+    }
+
+    /// The local registration ids of the ACI and the PNI. A missing one is
+    /// an error: sending 0 to the server is never right.
+    fn load_registration_ids(&self) -> Result<(u32, u32)> {
+        let load = |kind: ServiceIdKind| -> Result<u32> {
+            self.context
+                .store
+                .get_registration_id(kind)?
+                .ok_or_else(|| ManagerError::Other(format!("no {kind:?} registration id stored")))
+        };
+        Ok((load(ServiceIdKind::Aci)?, load(ServiceIdKind::Pni)?))
+    }
+
     /// Generate a random password for device authentication.
     fn generate_password() -> String {
         let bytes: [u8; 18] = rand::random();
@@ -665,21 +691,7 @@ impl SignalManager for ManagerImpl {
         .unwrap_or_else(|| "1".to_string());
         let device_id: u32 = device_id_str.parse().unwrap_or(1);
 
-        let reg_id_str = tokio::task::block_in_place(|| {
-            self.context
-                .store
-                .get_kv_string(account_keys::REGISTRATION_ID)
-        })?
-        .unwrap_or_else(|| "0".to_string());
-        let reg_id: u32 = reg_id_str.parse().unwrap_or(0);
-
-        let pni_reg_id_str = tokio::task::block_in_place(|| {
-            self.context
-                .store
-                .get_kv_string(account_keys::PNI_REGISTRATION_ID)
-        })?
-        .unwrap_or_else(|| "0".to_string());
-        let pni_reg_id: u32 = pni_reg_id_str.parse().unwrap_or(0);
+        let (reg_id, pni_reg_id) = tokio::task::block_in_place(|| self.load_registration_ids())?;
 
         let creds = ServiceCredentials {
             uuid: Some(uuid),
@@ -783,12 +795,7 @@ impl SignalManager for ManagerImpl {
                 account_keys::PNI_IDENTITY_KEY_PAIR,
                 &pni_identity.serialize(),
             )?;
-            self.context
-                .store
-                .set_kv_string(account_keys::REGISTRATION_ID, &aci_reg_id.to_string())?;
-            self.context
-                .store
-                .set_kv_string(account_keys::PNI_REGISTRATION_ID, &pni_reg_id.to_string())?;
+            self.save_registration_ids(aci_reg_id, pni_reg_id)?;
             self.context
                 .store
                 .set_kv_string(account_keys::PASSWORD, &password)?;
@@ -828,57 +835,38 @@ impl SignalManager for ManagerImpl {
         info!("verifying registration code");
 
         // Load stored state
-        let (
-            session_id,
-            aci_identity_bytes,
-            pni_identity_bytes,
-            aci_reg_id_str,
-            pni_reg_id_str,
-            password,
-        ) = tokio::task::block_in_place(|| {
-            let session_id = self
-                .context
-                .store
-                .get_kv_string(account_keys::VERIFICATION_SESSION_ID)?
-                .ok_or(ManagerError::Other(
-                    "no verification session found - run register first".into(),
-                ))?;
-            let aci_bytes = self
-                .context
-                .store
-                .get_kv_blob(account_keys::IDENTITY_KEY_PAIR)?
-                .ok_or(ManagerError::Other("no ACI identity key pair".into()))?;
-            let pni_bytes = self
-                .context
-                .store
-                .get_kv_blob(account_keys::PNI_IDENTITY_KEY_PAIR)?
-                .ok_or(ManagerError::Other("no PNI identity key pair".into()))?;
-            let aci_reg = self
-                .context
-                .store
-                .get_kv_string(account_keys::REGISTRATION_ID)?
-                .ok_or(ManagerError::Other("no ACI registration ID".into()))?;
-            let pni_reg = self
-                .context
-                .store
-                .get_kv_string(account_keys::PNI_REGISTRATION_ID)?
-                .ok_or(ManagerError::Other("no PNI registration ID".into()))?;
-            let password = self
-                .context
-                .store
-                .get_kv_string(account_keys::PASSWORD)?
-                .ok_or(ManagerError::Other("no password".into()))?;
-            Ok::<_, ManagerError>((session_id, aci_bytes, pni_bytes, aci_reg, pni_reg, password))
-        })?;
+        let (session_id, aci_identity_bytes, pni_identity_bytes, aci_reg_id, pni_reg_id, password) =
+            tokio::task::block_in_place(|| {
+                let session_id = self
+                    .context
+                    .store
+                    .get_kv_string(account_keys::VERIFICATION_SESSION_ID)?
+                    .ok_or(ManagerError::Other(
+                        "no verification session found - run register first".into(),
+                    ))?;
+                let aci_bytes = self
+                    .context
+                    .store
+                    .get_kv_blob(account_keys::IDENTITY_KEY_PAIR)?
+                    .ok_or(ManagerError::Other("no ACI identity key pair".into()))?;
+                let pni_bytes = self
+                    .context
+                    .store
+                    .get_kv_blob(account_keys::PNI_IDENTITY_KEY_PAIR)?
+                    .ok_or(ManagerError::Other("no PNI identity key pair".into()))?;
+                let (aci_reg, pni_reg) = self.load_registration_ids()?;
+                let password = self
+                    .context
+                    .store
+                    .get_kv_string(account_keys::PASSWORD)?
+                    .ok_or(ManagerError::Other("no password".into()))?;
+                Ok::<_, ManagerError>((
+                    session_id, aci_bytes, pni_bytes, aci_reg, pni_reg, password,
+                ))
+            })?;
 
         let aci_identity = IdentityKeyPair::from_bytes(&aci_identity_bytes)?;
         let pni_identity = IdentityKeyPair::from_bytes(&pni_identity_bytes)?;
-        let aci_reg_id: u32 = aci_reg_id_str
-            .parse()
-            .map_err(|_| ManagerError::Other("invalid ACI registration ID".into()))?;
-        let pni_reg_id: u32 = pni_reg_id_str
-            .parse()
-            .map_err(|_| ManagerError::Other("invalid PNI registration ID".into()))?;
 
         // Submit verification code
         let http = self.context.service.get_unauthenticated_http()?;
@@ -1140,12 +1128,7 @@ impl SignalManager for ManagerImpl {
                 account_keys::PNI_IDENTITY_KEY_PAIR,
                 &pni_identity.serialize(),
             )?;
-            self.context
-                .store
-                .set_kv_string(account_keys::REGISTRATION_ID, &aci_reg_id.to_string())?;
-            self.context
-                .store
-                .set_kv_string(account_keys::PNI_REGISTRATION_ID, &pni_reg_id.to_string())?;
+            self.save_registration_ids(aci_reg_id, pni_reg_id)?;
             self.context
                 .store
                 .set_kv_string(account_keys::IS_PRIMARY_DEVICE, "false")?;
@@ -4178,7 +4161,11 @@ impl ManagerImpl {
 
         // For PreKeySignalMessage, include our local registration ID in the protobuf.
         // For the API's destination_registration_id, use the remote device's registration ID.
-        let our_registration_id = self.context.store.get_local_registration_id().unwrap_or(0);
+        let our_registration_id = self
+            .context
+            .store
+            .get_local_registration_id()
+            .map_err(|e| ManagerError::Other(format!("local registration id: {e}")))?;
 
         match session {
             Some(mut session) => {

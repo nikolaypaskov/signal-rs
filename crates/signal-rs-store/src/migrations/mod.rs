@@ -5,7 +5,7 @@
 //! tables at once, matching signal-cli's AccountDatabase schema version 28.
 
 /// The current schema version.
-pub const CURRENT_VERSION: u32 = 3;
+pub const CURRENT_VERSION: u32 = 4;
 
 /// All migrations, ordered by version number.
 ///
@@ -300,6 +300,20 @@ CREATE TRIGGER message_fts_update AFTER UPDATE OF body ON message BEGIN
     INSERT INTO message_fts(message_fts, rowid, body) VALUES('delete', old._id, old.body);
     INSERT INTO message_fts(rowid, body) VALUES (new._id, new.body);
 END;
+"#,
+    ),
+    (
+        4,
+        // Registration ids were written as text, which the protocol store
+        // cannot read as a number. Convert the numeric ones; anything else is
+        // left as it is, to be reported rather than read as 0.
+        r#"
+UPDATE key_value
+SET value = CAST(value AS INTEGER)
+WHERE key IN ('registration_id', 'pni_registration_id')
+  AND typeof(value) = 'text'
+  AND value != ''
+  AND value NOT GLOB '*[^0-9]*';
 "#,
     ),
 ];

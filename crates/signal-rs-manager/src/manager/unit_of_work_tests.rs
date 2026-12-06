@@ -135,6 +135,9 @@ async fn a_pre_key_message_that_decrypts_commits_its_work() {
     sender_store
         .set_identity_key_pair(&sender_identity)
         .unwrap();
+    sender_store
+        .set_registration_id(ServiceIdKind::Aci, 1234)
+        .unwrap();
     let (session, _) = SessionRecord::new_from_pre_key(
         &sender_identity,
         receiver.identity.public_key().public_key_bytes(),
@@ -168,5 +171,7 @@ async fn a_pre_key_message_that_decrypts_commits_its_work() {
         !pre_key_is_present(&receiver),
         "the one-time pre-key was not consumed"
     );
-    assert!(session_with(&receiver, 2).is_some());
+    let session = session_with(&receiver, 2).expect("no session stored");
+    // The message carried the sender's registration id, not 0.
+    assert_eq!(session.remote_registration_id(), 1234);
 }
