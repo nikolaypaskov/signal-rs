@@ -9,6 +9,7 @@ members = [
     "crates/signal-rs-cli",
     "crates/signal-rs-tui",
     "crates/signal-rs-bridge",
+    "crates/signal-rs-fake-server",
 ]
 
 [workspace.package]
@@ -26,6 +27,7 @@ signal-rs-protocol = { path = "crates/signal-rs-protocol" }
 signal-rs-store = { path = "crates/signal-rs-store" }
 signal-rs-service = { path = "crates/signal-rs-service" }
 signal-rs-manager = { path = "crates/signal-rs-manager" }
+signal-rs-fake-server = { path = "crates/signal-rs-fake-server" }
 
 # Async runtime
 tokio = { version = "1", features = ["full"] }

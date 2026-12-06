@@ -35,3 +35,6 @@ toml = { workspace = true }
 zkgroup = { workspace = true }
 rustls = { workspace = true }
 rustls-native-certs = { workspace = true }
+
+[dev-dependencies]
+signal-rs-fake-server = { workspace = true }

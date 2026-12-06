@@ -145,9 +145,13 @@ impl ServiceConfig {
 
     /// Return the WebSocket URL derived from the service URL.
     ///
-    /// Converts `https://` to `wss://` and appends the provisioning or message path.
+    /// Converts `https://` to `wss://` (and `http://`, as a local test
+    /// server uses, to `ws://`) and appends the provisioning or message path.
     pub fn ws_url(&self, path: &str) -> String {
-        let base = self.service_url.replace("https://", "wss://");
+        let base = match self.service_url.strip_prefix("http://") {
+            Some(rest) => format!("ws://{rest}"),
+            None => self.service_url.replace("https://", "wss://"),
+        };
         format!("{base}{path}")
     }
 
@@ -196,25 +200,31 @@ impl ServiceConfig {
     /// - `SIGNAL_CDSI_URL` -- overrides `cdsi_url`
     /// - `SIGNAL_SVR2_URL` -- overrides `svr2_url`
     pub fn apply_env_overrides(&mut self) {
-        if let Ok(v) = std::env::var("SIGNAL_SERVICE_URL") {
+        self.apply_overrides(|name| std::env::var(name).ok());
+    }
+
+    /// Apply the overrides that `lookup` finds for the variables listed at
+    /// [`Self::apply_env_overrides`].
+    pub fn apply_overrides(&mut self, lookup: impl Fn(&str) -> Option<String>) {
+        if let Some(v) = lookup("SIGNAL_SERVICE_URL") {
             self.service_url = v;
         }
-        if let Ok(v) = std::env::var("SIGNAL_CDN_URL") {
+        if let Some(v) = lookup("SIGNAL_CDN_URL") {
             self.cdn_urls.insert(0, v);
         }
-        if let Ok(v) = std::env::var("SIGNAL_CDN2_URL") {
+        if let Some(v) = lookup("SIGNAL_CDN2_URL") {
             self.cdn_urls.insert(2, v);
         }
-        if let Ok(v) = std::env::var("SIGNAL_CDN3_URL") {
+        if let Some(v) = lookup("SIGNAL_CDN3_URL") {
             self.cdn_urls.insert(3, v);
         }
-        if let Ok(v) = std::env::var("SIGNAL_STORAGE_URL") {
+        if let Some(v) = lookup("SIGNAL_STORAGE_URL") {
             self.storage_url = v;
         }
-        if let Ok(v) = std::env::var("SIGNAL_CDSI_URL") {
+        if let Some(v) = lookup("SIGNAL_CDSI_URL") {
             self.cdsi_url = v;
         }
-        if let Ok(v) = std::env::var("SIGNAL_SVR2_URL") {
+        if let Some(v) = lookup("SIGNAL_SVR2_URL") {
             self.svr2_url = v;
         }
     }
@@ -341,7 +351,7 @@ mod tests {
 
     #[test]
     fn from_toml_overrides_service_url() {
-        let dir = std::env::temp_dir().join("signal-rs-test-config");
+        let dir = test_dir("overrides");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.toml");
         std::fs::write(&path, "service_url = \"https://custom.example.com\"\n").unwrap();
@@ -357,7 +367,7 @@ mod tests {
 
     #[test]
     fn from_toml_empty_file_returns_defaults() {
-        let dir = std::env::temp_dir().join("signal-rs-test-config-empty");
+        let dir = test_dir("empty");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.toml");
         std::fs::write(&path, "").unwrap();
@@ -370,13 +380,37 @@ mod tests {
     }
 
     #[test]
-    fn apply_env_overrides_works() {
+    fn overrides_replace_only_what_is_set() {
+        // Through a lookup, not the process environment: tests run in
+        // parallel threads, and changing the environment is unsound there.
         let mut config = ServiceConfig::production();
-        // SAFETY: This test is single-threaded and the env var is removed after the assertion.
-        unsafe { std::env::set_var("SIGNAL_SERVICE_URL", "https://env.example.com") };
-        config.apply_env_overrides();
+        config.apply_overrides(|name| match name {
+            "SIGNAL_SERVICE_URL" => Some("https://env.example.com".into()),
+            "SIGNAL_CDN2_URL" => Some("https://cdn2.example.com".into()),
+            _ => None,
+        });
         assert_eq!(config.service_url, "https://env.example.com");
-        // SAFETY: Cleaning up env var set above; single-threaded test context.
-        unsafe { std::env::remove_var("SIGNAL_SERVICE_URL") };
+        assert_eq!(config.cdn_urls[&2], "https://cdn2.example.com");
+        assert_eq!(config.storage_url, ServiceConfig::production().storage_url);
+    }
+
+    #[test]
+    fn ws_url_maps_plain_http_to_ws() {
+        let config = ServiceConfig {
+            service_url: "http://127.0.0.1:8080".into(),
+            ..ServiceConfig::production()
+        };
+        assert_eq!(
+            config.ws_url("/v1/websocket/"),
+            "ws://127.0.0.1:8080/v1/websocket/"
+        );
+    }
+
+    /// A directory of the test's own, so parallel tests do not share files.
+    fn test_dir(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "signal-rs-test-config-{name}-{}",
+            std::process::id()
+        ))
     }
 }

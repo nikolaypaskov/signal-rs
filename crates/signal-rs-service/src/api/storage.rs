@@ -104,8 +104,8 @@ impl<'a> StorageApi<'a> {
     ///
     /// GET /v1/storage/manifest/version/{current_version}
     ///
-    /// Returns `Ok(Some(bytes))` if a newer manifest exists,
-    /// `Ok(None)` if the server returns 204 (no newer version).
+    /// Returns `Ok(Some(bytes))` if the server has a different manifest, and
+    /// `Ok(None)` if it answers 204 (ours is current) or 404 (there is none).
     pub async fn get_manifest_if_different(&self, current_version: u64) -> Result<Option<Vec<u8>>> {
         let path = format!("/v1/storage/manifest/version/{current_version}");
         debug!(
@@ -114,10 +114,10 @@ impl<'a> StorageApi<'a> {
         );
         match self
             .http
-            .get_abs_with_auth(&self.url(&path), &self.auth_header())
+            .get_abs_with_auth_optional(&self.url(&path), &self.auth_header())
             .await
         {
-            Ok(bytes) => Ok(Some(bytes.to_vec())),
+            Ok(bytes) => Ok(bytes.map(|b| b.to_vec())),
             Err(ServiceError::NotFound) => Ok(None),
             Err(e) => Err(e),
         }

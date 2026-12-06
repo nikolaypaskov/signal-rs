@@ -558,6 +558,24 @@ impl HttpClient {
         Ok(body)
     }
 
+    /// Like [`Self::get_abs_with_auth`], but `None` when the server answers
+    /// 204 No Content.
+    pub async fn get_abs_with_auth_optional(&self, url: &str, auth: &str) -> Result<Option<Bytes>> {
+        let resp = self
+            .inner
+            .get(url)
+            .header("Authorization", auth)
+            .send()
+            .await?;
+        let status = resp.status();
+        if status == reqwest::StatusCode::NO_CONTENT {
+            return Ok(None);
+        }
+        let body = resp.bytes().await?;
+        Self::check_status(status, &String::from_utf8_lossy(&body))?;
+        Ok(Some(body))
+    }
+
     /// Perform a PUT request with a raw body to an absolute URL with a custom auth header.
     pub async fn put_abs_with_auth(&self, url: &str, body: Bytes, auth: &str) -> Result<Bytes> {
         let resp = self
