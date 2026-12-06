@@ -564,16 +564,18 @@ impl Database {
     /// Delete a thread and all its messages.
     pub fn delete_thread(&self, thread_id: i64) -> Result<()> {
         debug!(thread_id, "deleting thread");
-        // Delete messages first.
-        self.conn()
-            .execute("DELETE FROM message WHERE thread_id = ?1", [thread_id])?;
-        let affected = self
-            .conn()
-            .execute("DELETE FROM thread WHERE _id = ?1", [thread_id])?;
-        if affected == 0 {
-            return Err(StoreError::NotFound(format!("thread with id {thread_id}")));
-        }
-        Ok(())
+        self.write_transaction(|| {
+            // Delete messages first.
+            self.conn()
+                .execute("DELETE FROM message WHERE thread_id = ?1", [thread_id])?;
+            let affected = self
+                .conn()
+                .execute("DELETE FROM thread WHERE _id = ?1", [thread_id])?;
+            if affected == 0 {
+                return Err(StoreError::NotFound(format!("thread with id {thread_id}")));
+            }
+            Ok(())
+        })
     }
 
     /// Get a thread by ID.

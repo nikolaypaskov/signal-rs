@@ -8,7 +8,7 @@ use std::io::Read;
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 use crate::error::{Result, StoreError};
 use crate::migrations::MIGRATIONS;
@@ -162,25 +162,25 @@ impl Database {
         Ok(())
     }
 
-    /// Execute a closure inside a database transaction.
+    /// Run `f` as one unit of work: everything it writes is committed when
+    /// it returns `Ok`, and rolled back when it returns `Err` or panics.
     ///
-    /// If the closure returns `Ok`, the transaction is committed.
-    /// If the closure returns `Err`, the transaction is rolled back.
-    pub fn transaction<F, T>(&self, f: F) -> Result<T>
+    /// At the top level this is a `BEGIN IMMEDIATE` transaction, which takes
+    /// the write lock at once, so no other connection can change what `f`
+    /// reads before `f` writes. Called inside another unit of work, it is a
+    /// savepoint: its own failure rolls back only its own writes, and the
+    /// outer unit decides whether everything is committed.
+    pub fn write_transaction<T, E>(
+        &self,
+        f: impl FnOnce() -> std::result::Result<T, E>,
+    ) -> std::result::Result<T, E>
     where
-        F: FnOnce() -> Result<T>,
+        E: From<StoreError>,
     {
-        self.conn.execute_batch("BEGIN")?;
-        match f() {
-            Ok(val) => {
-                self.conn.execute_batch("COMMIT")?;
-                Ok(val)
-            }
-            Err(e) => {
-                self.conn.execute_batch("ROLLBACK")?;
-                Err(e)
-            }
-        }
+        let unit = UnitOfWork::begin(&self.conn)?;
+        let value = f()?;
+        unit.commit()?;
+        Ok(value)
     }
 
     // -- Crypto state purge -------------------------------------------------
@@ -191,7 +191,7 @@ impl Database {
     /// Preserves account credentials, identity key pairs, contacts, messages,
     /// groups, and all other non-crypto state.
     pub fn purge_crypto_state(&self) -> Result<()> {
-        self.transaction(|| {
+        self.write_transaction(|| {
             self.conn.execute_batch(
                 "DELETE FROM session;
                  DELETE FROM pre_key;
@@ -340,6 +340,63 @@ impl Database {
                 .execute("UPDATE _schema_version SET version = ?1", [version])?;
         }
         Ok(())
+    }
+}
+
+/// An open transaction or savepoint, rolled back on drop unless committed.
+struct UnitOfWork<'a> {
+    conn: &'a Connection,
+    /// Whether this is a savepoint inside an outer transaction.
+    nested: bool,
+    committed: bool,
+}
+
+impl<'a> UnitOfWork<'a> {
+    /// The savepoint name. SQLite resolves a repeated name to the most recent
+    /// savepoint, so nested units can share it.
+    const SAVEPOINT: &'static str = "unit_of_work";
+
+    fn begin(conn: &'a Connection) -> Result<Self> {
+        let nested = !conn.is_autocommit();
+        if nested {
+            conn.execute_batch(&format!("SAVEPOINT {}", Self::SAVEPOINT))?;
+        } else {
+            conn.execute_batch("BEGIN IMMEDIATE")?;
+        }
+        Ok(Self {
+            conn,
+            nested,
+            committed: false,
+        })
+    }
+
+    /// Commit (or release the savepoint). If that fails, the unit is
+    /// rolled back when it is dropped.
+    fn commit(mut self) -> Result<()> {
+        if self.nested {
+            self.conn
+                .execute_batch(&format!("RELEASE {}", Self::SAVEPOINT))?;
+        } else {
+            self.conn.execute_batch("COMMIT")?;
+        }
+        self.committed = true;
+        Ok(())
+    }
+}
+
+impl Drop for UnitOfWork<'_> {
+    fn drop(&mut self) {
+        if self.committed {
+            return;
+        }
+        let sql = if self.nested {
+            format!("ROLLBACK TO {name}; RELEASE {name}", name = Self::SAVEPOINT)
+        } else {
+            "ROLLBACK".to_string()
+        };
+        if let Err(e) = self.conn.execute_batch(&sql) {
+            warn!(error = %e, "failed to roll back a unit of work");
+        }
     }
 }
 
@@ -531,9 +588,9 @@ mod tests {
     #[test]
     fn transaction_commit() {
         let db = Database::open_in_memory().expect("should open");
-        db.transaction(|| {
+        db.write_transaction(|| {
             db.set_kv_string("tx_key", "tx_value")?;
-            Ok(())
+            Ok::<_, StoreError>(())
         })
         .unwrap();
         assert_eq!(
@@ -545,7 +602,7 @@ mod tests {
     #[test]
     fn transaction_rollback() {
         let db = Database::open_in_memory().expect("should open");
-        let result: Result<()> = db.transaction(|| {
+        let result: Result<()> = db.write_transaction(|| {
             db.set_kv_string("rollback_key", "should_not_persist")?;
             Err(StoreError::InvalidData("intentional failure".into()))
         });
