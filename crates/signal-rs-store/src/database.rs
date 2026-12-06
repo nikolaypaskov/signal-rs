@@ -309,10 +309,19 @@ impl Database {
     fn apply_key(conn: &Connection, passphrase: &str) -> Result<()> {
         conn.pragma_update(None, "key", passphrase)?;
         // Verify the key is correct by reading from the database.
-        // If the passphrase is wrong, this will fail with a "not a database" error.
         match conn.query_row("SELECT count(*) FROM sqlite_master", [], |_row| Ok(())) {
             Ok(()) => Ok(()),
-            Err(_) => Err(StoreError::WrongPassphrase),
+            // SQLCipher reports a wrong key as "file is not a database". A file
+            // that is not a database at all looks the same, and SQLCipher
+            // cannot tell the two apart.
+            Err(rusqlite::Error::SqliteFailure(e, _))
+                if e.code == rusqlite::ErrorCode::NotADatabase =>
+            {
+                Err(StoreError::WrongPassphrase)
+            }
+            // Anything else (a locked or unreadable file, an I/O error) is
+            // reported as it is, not as a wrong passphrase.
+            Err(e) => Err(e.into()),
         }
     }
 

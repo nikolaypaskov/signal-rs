@@ -38,7 +38,8 @@ pub enum StoreError {
         supported: u32,
     },
 
-    /// The database passphrase is incorrect.
+    /// The database could not be decrypted: the passphrase is wrong, or the
+    /// file is not a signal-rs database (SQLCipher cannot tell these apart).
     #[error("wrong passphrase: could not decrypt database")]
     WrongPassphrase,
 

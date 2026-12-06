@@ -3,6 +3,7 @@
 //! This is not a protocol store trait but provides higher-level operations
 //! for managing Signal contacts.
 
+use rusqlite::OptionalExtension;
 use tracing::debug;
 
 use crate::database::Database;
@@ -21,7 +22,7 @@ impl Database {
                 [id],
                 Recipient::from_row,
             )
-            .ok();
+            .optional()?;
         Ok(result)
     }
 
@@ -35,7 +36,7 @@ impl Database {
                 [aci],
                 Recipient::from_row,
             )
-            .ok();
+            .optional()?;
         Ok(result)
     }
 
@@ -49,7 +50,7 @@ impl Database {
                 [number],
                 Recipient::from_row,
             )
-            .ok();
+            .optional()?;
         Ok(result)
     }
 
@@ -179,7 +180,7 @@ impl Database {
                 [username],
                 Recipient::from_row,
             )
-            .ok();
+            .optional()?;
         Ok(result)
     }
 
@@ -193,7 +194,7 @@ impl Database {
                 [pni],
                 Recipient::from_row,
             )
-            .ok();
+            .optional()?;
         Ok(result)
     }
 

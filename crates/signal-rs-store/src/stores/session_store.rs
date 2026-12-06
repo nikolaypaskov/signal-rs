@@ -2,6 +2,7 @@
 //!
 //! Implements [`signal_rs_protocol::SessionStore`] for [`Database`].
 
+use rusqlite::OptionalExtension;
 use signal_rs_protocol::{DeviceId, ProtocolAddress, ProtocolError, ServiceId, SessionRecord};
 use tracing::debug;
 
@@ -27,7 +28,8 @@ impl signal_rs_protocol::stores::SessionStore for Database {
                 rusqlite::params![ACCOUNT_ID_TYPE_ACI, address_str, device_id],
                 |row| row.get(0),
             )
-            .ok();
+            .optional()
+            .map_err(|e| ProtocolError::StorageError(format!("failed to load session: {e}")))?;
 
         Ok(result.map(SessionRecord::from_bytes))
     }

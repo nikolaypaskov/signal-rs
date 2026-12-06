@@ -1,5 +1,6 @@
 //! Group store — application-level CRUD for group V2 data.
 
+use rusqlite::OptionalExtension;
 use tracing::debug;
 
 use crate::database::Database;
@@ -18,7 +19,7 @@ impl Database {
                 [id],
                 GroupV2::from_row,
             )
-            .ok();
+            .optional()?;
         Ok(result)
     }
 
@@ -32,7 +33,7 @@ impl Database {
                 [group_id],
                 GroupV2::from_row,
             )
-            .ok();
+            .optional()?;
         Ok(result)
     }
 
@@ -107,7 +108,7 @@ impl Database {
                 [distribution_id],
                 GroupV2::from_row,
             )
-            .ok();
+            .optional()?;
         Ok(result)
     }
 

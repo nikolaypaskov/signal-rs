@@ -1,5 +1,6 @@
 //! Message store — application-level CRUD for messages (TUI).
 
+use rusqlite::OptionalExtension;
 use std::collections::HashMap;
 use tracing::debug;
 
@@ -199,7 +200,7 @@ impl Database {
                 [id],
                 Message::from_row,
             )
-            .ok();
+            .optional()?;
         Ok(result)
     }
 
@@ -220,7 +221,7 @@ impl Database {
                 rusqlite::params![timestamp, sender_id],
                 Message::from_row,
             )
-            .ok();
+            .optional()?;
         Ok(result)
     }
 
@@ -234,7 +235,7 @@ impl Database {
                 rusqlite::params![timestamp],
                 Message::from_row,
             )
-            .ok();
+            .optional()?;
         Ok(result)
     }
 
@@ -369,11 +370,15 @@ impl Database {
         use crate::models::thread::Thread;
         debug!(recipient_id, "get or create thread for recipient");
 
-        if let Ok(thread) = self.conn().query_row(
-            "SELECT * FROM thread WHERE recipient_id = ?1",
-            [recipient_id],
-            Thread::from_row,
-        ) {
+        if let Some(thread) = self
+            .conn()
+            .query_row(
+                "SELECT * FROM thread WHERE recipient_id = ?1",
+                [recipient_id],
+                Thread::from_row,
+            )
+            .optional()?
+        {
             return Ok(thread);
         }
 
@@ -399,11 +404,15 @@ impl Database {
         use crate::models::thread::Thread;
         debug!(group_id, "get or create thread for group");
 
-        if let Ok(thread) = self.conn().query_row(
-            "SELECT * FROM thread WHERE group_id = ?1",
-            [group_id],
-            Thread::from_row,
-        ) {
+        if let Some(thread) = self
+            .conn()
+            .query_row(
+                "SELECT * FROM thread WHERE group_id = ?1",
+                [group_id],
+                Thread::from_row,
+            )
+            .optional()?
+        {
             return Ok(thread);
         }
 
@@ -581,7 +590,7 @@ impl Database {
                 [thread_id],
                 Thread::from_row,
             )
-            .ok();
+            .optional()?;
         Ok(result)
     }
 

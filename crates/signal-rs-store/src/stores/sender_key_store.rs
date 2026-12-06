@@ -2,6 +2,7 @@
 //!
 //! Implements [`signal_rs_protocol::SenderKeyStore`] for [`Database`].
 
+use rusqlite::OptionalExtension;
 use signal_rs_protocol::{ProtocolAddress, ProtocolError, SenderKeyRecord};
 use tracing::debug;
 use uuid::Uuid;
@@ -68,7 +69,8 @@ impl signal_rs_protocol::stores::SenderKeyStore for Database {
                 rusqlite::params![address_str, device_id, dist_id_bytes],
                 |row| row.get(0),
             )
-            .ok();
+            .optional()
+            .map_err(|e| ProtocolError::StorageError(format!("failed to load sender key: {e}")))?;
 
         Ok(result.map(SenderKeyRecord::from_bytes))
     }
