@@ -34,12 +34,23 @@ pub struct StorageManifestVersion {
 }
 
 /// Credentials for the storage service, obtained from the chat server.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct StorageServiceCredentials {
     /// The storage service username.
     pub username: String,
     /// The storage service password.
     pub password: String,
+}
+
+/// Secrets show as `<redacted>`.
+impl std::fmt::Debug for StorageServiceCredentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        const REDACTED: &str = "<redacted>";
+        f.debug_struct("StorageServiceCredentials")
+            .field("username", &self.username)
+            .field("password", &REDACTED)
+            .finish()
+    }
 }
 
 /// Fetch storage service credentials from the chat server.

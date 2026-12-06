@@ -145,11 +145,13 @@ pub enum ServiceError {
 }
 
 impl From<reqwest::Error> for ServiceError {
+    /// Without the request's URL: a signed upload URL grants access, and
+    /// API paths name accounts.
     fn from(error: reqwest::Error) -> Self {
         if error.is_timeout() {
             ServiceError::Timeout
         } else {
-            ServiceError::Network(error)
+            ServiceError::Network(error.without_url())
         }
     }
 }

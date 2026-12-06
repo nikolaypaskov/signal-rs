@@ -31,13 +31,13 @@ impl SendHelper {
     pub fn generate_link_preview(body: &str) -> Option<PreviewInfo> {
         // Simple URL extraction: find the first https:// URL
         let url = extract_first_https_url(body)?;
-        debug!(url = %url, "extracted URL for link preview");
+        debug!("fetching a link preview");
 
         // Fetch with a 5-second timeout (blocking, but tolerable for CLI usage)
         let html = match fetch_url_with_timeout(&url, std::time::Duration::from_secs(5)) {
             Ok(html) => html,
             Err(e) => {
-                debug!(url = %url, error = %e, "failed to fetch URL for link preview");
+                debug!(error = %e, "failed to fetch the link preview");
                 return None;
             }
         };
@@ -97,7 +97,7 @@ fn fetch_url_with_timeout(
     let response = client
         .get(url)
         .send()
-        .map_err(|e| format!("HTTP request failed: {e}"))?;
+        .map_err(|e| format!("HTTP request failed: {}", e.without_url()))?;
 
     if !response.status().is_success() {
         return Err(format!("HTTP {}", response.status()));
