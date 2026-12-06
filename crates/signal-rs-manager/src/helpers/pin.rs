@@ -109,11 +109,7 @@ impl PinHelper {
     /// Remove the registration lock PIN.
     ///
     /// Disables the registration lock on the server and removes the local PIN hash.
-    pub async fn remove_pin(
-        &self,
-        db: &Database,
-        _account_api: &AccountApi<'_>,
-    ) -> Result<()> {
+    pub async fn remove_pin(&self, db: &Database, _account_api: &AccountApi<'_>) -> Result<()> {
         self.remove_pin_with_svr2(db, _account_api, None).await
     }
 
@@ -149,18 +145,15 @@ impl PinHelper {
     /// Verify the PIN against the locally stored hash.
     ///
     /// Returns the master key if the PIN is correct.
-    pub async fn verify_pin(
-        &self,
-        db: &Database,
-        pin: &str,
-    ) -> Result<Vec<u8>> {
+    pub async fn verify_pin(&self, db: &Database, pin: &str) -> Result<Vec<u8>> {
         debug!("verifying PIN");
 
         let normalized_pin = normalize_pin(pin);
         let pin_hash = derive_pin_hash(&normalized_pin)?;
 
         // Check against the stored PIN hash
-        let stored_hash = db.get_kv_blob(PIN_HASH_KEY)?
+        let stored_hash = db
+            .get_kv_blob(PIN_HASH_KEY)?
             .ok_or_else(|| ManagerError::Other("no PIN hash stored".into()))?;
 
         if pin_hash != stored_hash {
@@ -168,7 +161,8 @@ impl PinHelper {
         }
 
         // Retrieve the master key
-        let master_key = db.get_kv_blob(account_keys::MASTER_KEY)?
+        let master_key = db
+            .get_kv_blob(account_keys::MASTER_KEY)?
             .ok_or_else(|| ManagerError::Other("no master key found".into()))?;
 
         info!("PIN verified successfully");
@@ -203,21 +197,15 @@ impl PinHelper {
                     info!("master key restored from SVR2");
                     Ok(master_key)
                 }
-                Svr2RestoreResponse::PinMismatch { tries_remaining } => {
-                    Err(ManagerError::Other(format!(
-                        "incorrect PIN ({tries_remaining} attempts remaining)"
-                    )))
-                }
-                Svr2RestoreResponse::Missing => {
-                    Err(ManagerError::Other(
-                        "no SVR2 data found for the given credentials".into(),
-                    ))
-                }
-                other => {
-                    Err(ManagerError::Other(format!(
-                        "SVR2 restore failed: {other:?}"
-                    )))
-                }
+                Svr2RestoreResponse::PinMismatch { tries_remaining } => Err(ManagerError::Other(
+                    format!("incorrect PIN ({tries_remaining} attempts remaining)"),
+                )),
+                Svr2RestoreResponse::Missing => Err(ManagerError::Other(
+                    "no SVR2 data found for the given credentials".into(),
+                )),
+                other => Err(ManagerError::Other(format!(
+                    "SVR2 restore failed: {other:?}"
+                ))),
             },
             Err(e) => Err(ManagerError::Service(e)),
         }

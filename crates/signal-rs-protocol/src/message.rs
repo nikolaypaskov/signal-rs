@@ -194,10 +194,8 @@ impl WirePreKeySignalMessage {
             )));
         }
 
-        let proto =
-            signal_rs_protos::wire_format::PreKeySignalMessage::decode(&bytes[1..]).map_err(
-                |e| ProtocolError::InvalidMessage(format!("protobuf decode failed: {e}")),
-            )?;
+        let proto = signal_rs_protos::wire_format::PreKeySignalMessage::decode(&bytes[1..])
+            .map_err(|e| ProtocolError::InvalidMessage(format!("protobuf decode failed: {e}")))?;
 
         Ok(Self {
             version,
@@ -292,10 +290,8 @@ impl WireSenderKeyMessage {
         let protobuf_bytes = &bytes[1..sig_start];
         let signature = bytes[sig_start..].to_vec();
 
-        let proto =
-            signal_rs_protos::wire_format::SenderKeyMessage::decode(protobuf_bytes).map_err(
-                |e| ProtocolError::InvalidMessage(format!("protobuf decode failed: {e}")),
-            )?;
+        let proto = signal_rs_protos::wire_format::SenderKeyMessage::decode(protobuf_bytes)
+            .map_err(|e| ProtocolError::InvalidMessage(format!("protobuf decode failed: {e}")))?;
 
         Ok(Self {
             version,
@@ -368,11 +364,19 @@ mod tests {
         assert_eq!(parsed.ciphertext, ciphertext);
 
         // Verify MAC
-        assert!(parsed.verify_mac(&mac_key, &sender_id, &receiver_id).unwrap());
+        assert!(
+            parsed
+                .verify_mac(&mac_key, &sender_id, &receiver_id)
+                .unwrap()
+        );
 
         // Wrong MAC key should fail
         let wrong_key = vec![0xBB; 32];
-        assert!(!parsed.verify_mac(&wrong_key, &sender_id, &receiver_id).unwrap());
+        assert!(
+            !parsed
+                .verify_mac(&wrong_key, &sender_id, &receiver_id)
+                .unwrap()
+        );
     }
 
     #[test]
@@ -425,7 +429,10 @@ mod tests {
         let parsed = WirePreKeySignalMessage::deserialize(&serialized).unwrap();
         assert_eq!(parsed.version, SIGNAL_MESSAGE_VERSION);
         assert_eq!(parsed.kyber_pre_key_id, Some(42));
-        assert_eq!(parsed.kyber_ciphertext.as_deref(), Some(kyber_ct.as_slice()));
+        assert_eq!(
+            parsed.kyber_ciphertext.as_deref(),
+            Some(kyber_ct.as_slice())
+        );
     }
 
     #[test]
@@ -434,13 +441,7 @@ mod tests {
         let ciphertext = b"group encrypted data";
         let signature = vec![0xFF; 64];
 
-        let serialized = WireSenderKeyMessage::serialize(
-            &dist_uuid,
-            3,
-            99,
-            ciphertext,
-            &signature,
-        );
+        let serialized = WireSenderKeyMessage::serialize(&dist_uuid, 3, 99, ciphertext, &signature);
 
         let parsed = WireSenderKeyMessage::deserialize(&serialized).unwrap();
         assert_eq!(parsed.version, SIGNAL_MESSAGE_VERSION);

@@ -18,12 +18,16 @@ pub async fn execute(args: SendTypingArgs) -> Result<()> {
     use signal_rs_manager::manager::SignalManager;
 
     if args.recipient.is_empty() && args.group_id.is_none() {
-        return Err(color_eyre::eyre::eyre!("no recipients specified. Use --recipient or --group-id."));
+        return Err(color_eyre::eyre::eyre!(
+            "no recipients specified. Use --recipient or --group-id."
+        ));
     }
 
     for r in &args.recipient {
         let recipient = super::parse_recipient(r);
-        manager.send_typing(&recipient, args.stop).await
+        manager
+            .send_typing(&recipient, args.stop)
+            .await
             .map_err(|e| color_eyre::eyre::eyre!("failed to send typing indicator: {e}"))?;
     }
 

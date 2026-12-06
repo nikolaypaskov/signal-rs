@@ -26,23 +26,38 @@ pub async fn execute(args: SendReactionArgs) -> Result<()> {
 
     use signal_rs_manager::manager::SignalManager;
 
-    let recipients: Vec<_> = args.recipient.iter().map(|s| super::parse_recipient(s)).collect();
+    let recipients: Vec<_> = args
+        .recipient
+        .iter()
+        .map(|s| super::parse_recipient(s))
+        .collect();
 
     if recipients.is_empty() && args.group_id.is_none() {
-        return Err(color_eyre::eyre::eyre!("no recipients specified. Use --recipient or --group-id."));
+        return Err(color_eyre::eyre::eyre!(
+            "no recipients specified. Use --recipient or --group-id."
+        ));
     }
 
     let target_author = super::parse_recipient(&args.target_author);
 
-    let result = manager.send_reaction(
-        &recipients, &args.emoji, &target_author, args.target_timestamp, args.remove,
-    ).await
+    let result = manager
+        .send_reaction(
+            &recipients,
+            &args.emoji,
+            &target_author,
+            args.target_timestamp,
+            args.remove,
+        )
+        .await
         .map_err(|e| color_eyre::eyre::eyre!("failed to send reaction: {e}"))?;
 
     if args.remove {
         eprintln!("Reaction removed (timestamp: {}).", result.timestamp);
     } else {
-        eprintln!("Reaction '{}' sent (timestamp: {}).", args.emoji, result.timestamp);
+        eprintln!(
+            "Reaction '{}' sent (timestamp: {}).",
+            args.emoji, result.timestamp
+        );
     }
     Ok(())
 }

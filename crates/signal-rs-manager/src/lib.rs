@@ -14,9 +14,9 @@
 //! operations available to the frontend. [`ManagerImpl`] provides the
 //! concrete implementation.
 
-pub mod manager;
 pub mod context;
 pub mod error;
 pub mod helpers;
 pub mod jobs;
+pub mod manager;
 pub mod types;

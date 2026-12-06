@@ -8,11 +8,12 @@
 use prost::Message as ProstMessage;
 use tracing::{debug, info, warn};
 
-use signal_rs_protocol::stores::{IdentityKeyStore, KyberPreKeyStore, PreKeyStore, SenderKeyStore, SessionStore, SignedPreKeyStore};
-use signal_rs_protocol::{DeviceId, ProtocolAddress, ServiceId};
-use signal_rs_service::content::{
-    SignalContent, SyncContent, SyncKind,
+use signal_rs_protocol::stores::{
+    IdentityKeyStore, KyberPreKeyStore, PreKeyStore, SenderKeyStore, SessionStore,
+    SignedPreKeyStore,
 };
+use signal_rs_protocol::{DeviceId, ProtocolAddress, ServiceId};
+use signal_rs_service::content::{SignalContent, SyncContent, SyncKind};
 use signal_rs_service::pipe::sender::MessageSender;
 use signal_rs_store::Database;
 use signal_rs_store::database::account_keys;
@@ -33,7 +34,16 @@ impl SyncHelper {
     ///
     /// Sends request messages for contacts, groups, configuration, blocked list, etc.
     /// This is typically called by a newly linked device to populate its local state.
-    pub async fn request_all_data<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + PreKeyStore + KyberPreKeyStore + Send + Sync>(
+    pub async fn request_all_data<
+        S: SessionStore
+            + IdentityKeyStore
+            + SenderKeyStore
+            + SignedPreKeyStore
+            + PreKeyStore
+            + KyberPreKeyStore
+            + Send
+            + Sync,
+    >(
         &self,
         db: &Database,
         sender: &MessageSender<S>,
@@ -44,13 +54,7 @@ impl SyncHelper {
 
         // Send sync requests for each data type.
         // Each request is a SyncMessage.Request with a specific type.
-        let request_types = [
-            "CONTACTS",
-            "GROUPS",
-            "CONFIGURATION",
-            "BLOCKED",
-            "KEYS",
-        ];
+        let request_types = ["CONTACTS", "GROUPS", "CONFIGURATION", "BLOCKED", "KEYS"];
 
         let timestamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -64,7 +68,10 @@ impl SyncHelper {
                 },
             });
 
-            match sender.send_message(&self_address, &content, timestamp, None).await {
+            match sender
+                .send_message(&self_address, &content, timestamp, None)
+                .await
+            {
                 Ok(result) => {
                     debug!(request_type, success = result.success, "sync request sent");
                 }
@@ -83,7 +90,16 @@ impl SyncHelper {
     /// Notifies other linked devices that messages have been read on this device.
     /// Each entry is a `(sender_service_id, message_timestamp)` pair identifying
     /// the message that was read.
-    pub async fn send_read_sync<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + PreKeyStore + KyberPreKeyStore + Send + Sync>(
+    pub async fn send_read_sync<
+        S: SessionStore
+            + IdentityKeyStore
+            + SenderKeyStore
+            + SignedPreKeyStore
+            + PreKeyStore
+            + KyberPreKeyStore
+            + Send
+            + Sync,
+    >(
         &self,
         db: &Database,
         sender: &MessageSender<S>,
@@ -98,7 +114,9 @@ impl SyncHelper {
         let self_address = get_self_address(db)?;
 
         let content = SignalContent::Sync(SyncContent {
-            kind: SyncKind::ReadReceipts { entries: entries.to_vec() },
+            kind: SyncKind::ReadReceipts {
+                entries: entries.to_vec(),
+            },
         });
 
         let timestamp = std::time::SystemTime::now()
@@ -106,7 +124,10 @@ impl SyncHelper {
             .unwrap_or_default()
             .as_millis() as u64;
 
-        match sender.send_message(&self_address, &content, timestamp, None).await {
+        match sender
+            .send_message(&self_address, &content, timestamp, None)
+            .await
+        {
             Ok(result) => {
                 debug!(success = result.success, "read sync sent");
             }
@@ -124,7 +145,16 @@ impl SyncHelper {
     /// Notifies other linked devices that view-once messages have been viewed.
     /// Each entry is a `(sender_service_id, message_timestamp)` pair identifying
     /// the message that was viewed.
-    pub async fn send_viewed_sync<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + PreKeyStore + KyberPreKeyStore + Send + Sync>(
+    pub async fn send_viewed_sync<
+        S: SessionStore
+            + IdentityKeyStore
+            + SenderKeyStore
+            + SignedPreKeyStore
+            + PreKeyStore
+            + KyberPreKeyStore
+            + Send
+            + Sync,
+    >(
         &self,
         db: &Database,
         sender: &MessageSender<S>,
@@ -139,7 +169,9 @@ impl SyncHelper {
         let self_address = get_self_address(db)?;
 
         let content = SignalContent::Sync(SyncContent {
-            kind: SyncKind::ViewedReceipts { entries: entries.to_vec() },
+            kind: SyncKind::ViewedReceipts {
+                entries: entries.to_vec(),
+            },
         });
 
         let timestamp = std::time::SystemTime::now()
@@ -147,7 +179,10 @@ impl SyncHelper {
             .unwrap_or_default()
             .as_millis() as u64;
 
-        match sender.send_message(&self_address, &content, timestamp, None).await {
+        match sender
+            .send_message(&self_address, &content, timestamp, None)
+            .await
+        {
             Ok(result) => {
                 debug!(success = result.success, "viewed sync sent");
             }
@@ -164,7 +199,16 @@ impl SyncHelper {
     ///
     /// When this device sends a message, it should also send a sync transcript
     /// so other linked devices know about it.
-    pub async fn send_sent_transcript<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + PreKeyStore + KyberPreKeyStore + Send + Sync>(
+    pub async fn send_sent_transcript<
+        S: SessionStore
+            + IdentityKeyStore
+            + SenderKeyStore
+            + SignedPreKeyStore
+            + PreKeyStore
+            + KyberPreKeyStore
+            + Send
+            + Sync,
+    >(
         &self,
         db: &Database,
         sender: &MessageSender<S>,
@@ -172,11 +216,7 @@ impl SyncHelper {
         timestamp: u64,
         content: Option<Box<signal_rs_service::content::DataContent>>,
     ) -> Result<()> {
-        debug!(
-            ?destination,
-            timestamp,
-            "sending sent transcript sync"
-        );
+        debug!(?destination, timestamp, "sending sent transcript sync");
 
         let self_address = get_self_address(db)?;
 
@@ -193,7 +233,10 @@ impl SyncHelper {
             .unwrap_or_default()
             .as_millis() as u64;
 
-        match sender.send_message(&self_address, &sync_content, now, None).await {
+        match sender
+            .send_message(&self_address, &sync_content, now, None)
+            .await
+        {
             Ok(result) => {
                 debug!(success = result.success, "sent transcript sync sent");
             }
@@ -207,7 +250,16 @@ impl SyncHelper {
     }
 
     /// Send a keys sync message (triggers pre-key upload on the primary device).
-    pub async fn send_keys_sync<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + PreKeyStore + KyberPreKeyStore + Send + Sync>(
+    pub async fn send_keys_sync<
+        S: SessionStore
+            + IdentityKeyStore
+            + SenderKeyStore
+            + SignedPreKeyStore
+            + PreKeyStore
+            + KyberPreKeyStore
+            + Send
+            + Sync,
+    >(
         &self,
         db: &Database,
         sender: &MessageSender<S>,
@@ -225,7 +277,10 @@ impl SyncHelper {
             .unwrap_or_default()
             .as_millis() as u64;
 
-        match sender.send_message(&self_address, &content, timestamp, None).await {
+        match sender
+            .send_message(&self_address, &content, timestamp, None)
+            .await
+        {
             Ok(result) => {
                 debug!(success = result.success, "keys sync sent");
             }
@@ -242,7 +297,16 @@ impl SyncHelper {
     ///
     /// Notifies other linked devices about the updated blocked list so they
     /// can stay in sync.
-    pub async fn send_blocked_list_sync<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + PreKeyStore + KyberPreKeyStore + Send + Sync>(
+    pub async fn send_blocked_list_sync<
+        S: SessionStore
+            + IdentityKeyStore
+            + SenderKeyStore
+            + SignedPreKeyStore
+            + PreKeyStore
+            + KyberPreKeyStore
+            + Send
+            + Sync,
+    >(
         &self,
         db: &Database,
         sender: &MessageSender<S>,
@@ -260,7 +324,10 @@ impl SyncHelper {
             .unwrap_or_default()
             .as_millis() as u64;
 
-        match sender.send_message(&self_address, &content, timestamp, None).await {
+        match sender
+            .send_message(&self_address, &content, timestamp, None)
+            .await
+        {
             Ok(result) => {
                 debug!(success = result.success, "blocked list sync sent");
             }
@@ -278,7 +345,16 @@ impl SyncHelper {
     ///
     /// When the user trusts or untrusts an identity, other linked devices
     /// need to be notified so they reflect the updated trust state.
-    pub async fn send_contacts_sync<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + PreKeyStore + KyberPreKeyStore + Send + Sync>(
+    pub async fn send_contacts_sync<
+        S: SessionStore
+            + IdentityKeyStore
+            + SenderKeyStore
+            + SignedPreKeyStore
+            + PreKeyStore
+            + KyberPreKeyStore
+            + Send
+            + Sync,
+    >(
         &self,
         db: &Database,
         sender: &MessageSender<S>,
@@ -296,7 +372,10 @@ impl SyncHelper {
             .unwrap_or_default()
             .as_millis() as u64;
 
-        match sender.send_message(&self_address, &content, timestamp, None).await {
+        match sender
+            .send_message(&self_address, &content, timestamp, None)
+            .await
+        {
             Ok(result) => {
                 debug!(success = result.success, "contacts sync sent");
             }
@@ -315,11 +394,7 @@ impl SyncHelper {
     /// from the given raw bytes and upserts each contact into the recipient
     /// store. The blob is typically downloaded from the CDN after receiving a
     /// `SyncMessage.Contacts` attachment pointer.
-    pub fn process_contacts_sync(
-        &self,
-        db: &Database,
-        data: &[u8],
-    ) -> Result<()> {
+    pub fn process_contacts_sync(&self, db: &Database, data: &[u8]) -> Result<()> {
         debug!(data_len = data.len(), "processing contacts sync blob");
 
         let mut cursor = std::io::Cursor::new(data);
@@ -363,11 +438,11 @@ impl SyncHelper {
 
             if let Err(e) = db.upsert_recipient_from_sync(
                 aci,
-                None,  // storage_id
-                None,  // storage_record
+                None, // storage_id
+                None, // storage_record
                 number,
-                None,  // pni
-                None,  // username
+                None, // pni
+                None, // username
                 profile_key,
                 given_name,
                 None,  // family_name (ContactDetails only has a single `name`)
@@ -395,7 +470,16 @@ impl SyncHelper {
     /// Send a fetch-latest sync message.
     ///
     /// Requests other devices to send updated data.
-    pub async fn send_fetch_latest<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + PreKeyStore + KyberPreKeyStore + Send + Sync>(
+    pub async fn send_fetch_latest<
+        S: SessionStore
+            + IdentityKeyStore
+            + SenderKeyStore
+            + SignedPreKeyStore
+            + PreKeyStore
+            + KyberPreKeyStore
+            + Send
+            + Sync,
+    >(
         &self,
         db: &Database,
         sender: &MessageSender<S>,
@@ -413,7 +497,10 @@ impl SyncHelper {
             .unwrap_or_default()
             .as_millis() as u64;
 
-        match sender.send_message(&self_address, &content, timestamp, None).await {
+        match sender
+            .send_message(&self_address, &content, timestamp, None)
+            .await
+        {
             Ok(result) => {
                 debug!(success = result.success, "fetch latest sync sent");
             }
@@ -429,13 +516,15 @@ impl SyncHelper {
 
 /// Get the self address (our own ACI + device ID) from the store.
 fn get_self_address(db: &Database) -> Result<ProtocolAddress> {
-    let aci_str = db.get_kv_string(account_keys::ACI_UUID)?
+    let aci_str = db
+        .get_kv_string(account_keys::ACI_UUID)?
         .ok_or_else(|| ManagerError::NotRegistered)?;
 
     let uuid = uuid::Uuid::parse_str(&aci_str)
         .map_err(|e| ManagerError::Other(format!("invalid ACI UUID: {e}")))?;
 
-    let device_id = db.get_kv_string(account_keys::DEVICE_ID)?
+    let device_id = db
+        .get_kv_string(account_keys::DEVICE_ID)?
         .and_then(|s| s.parse::<u32>().ok())
         .unwrap_or(1);
 

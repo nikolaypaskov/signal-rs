@@ -10,10 +10,12 @@
 use base64::Engine;
 use tracing::{debug, info};
 
-use signal_rs_protocol::{
-    ServiceIdKind, generate_pre_keys, generate_signed_pre_key, generate_kyber_pre_key,
+use signal_rs_protocol::stores::{
+    IdentityKeyStore, KyberPreKeyStore, PreKeyStore, SignedPreKeyStore,
 };
-use signal_rs_protocol::stores::{IdentityKeyStore, KyberPreKeyStore, PreKeyStore, SignedPreKeyStore};
+use signal_rs_protocol::{
+    ServiceIdKind, generate_kyber_pre_key, generate_pre_keys, generate_signed_pre_key,
+};
 use signal_rs_service::api::keys::{
     KeysApi, KyberPreKeyUploadItem, PreKeyUpload, PreKeyUploadItem, SignedPreKeyUploadItem,
 };
@@ -86,7 +88,8 @@ impl PreKeyHelper {
         let b64 = &base64::engine::general_purpose::STANDARD;
 
         // Get the identity key pair for signing
-        let identity_key_pair = db.get_identity_key_pair()
+        let identity_key_pair = db
+            .get_identity_key_pair()
             .map_err(|e| ManagerError::Other(format!("failed to get identity key pair: {e}")))?;
 
         // Determine the next pre-key ID
@@ -142,10 +145,16 @@ impl PreKeyHelper {
         };
 
         // Upload to the server
-        keys_api.upload_pre_keys(&upload, ServiceIdKind::Aci).await?;
+        keys_api
+            .upload_pre_keys(&upload, ServiceIdKind::Aci)
+            .await?;
 
         // Update the next ID counters
-        set_next_id(db, NEXT_PRE_KEY_ID_KEY, next_pre_key_id + PRE_KEY_BATCH_SIZE)?;
+        set_next_id(
+            db,
+            NEXT_PRE_KEY_ID_KEY,
+            next_pre_key_id + PRE_KEY_BATCH_SIZE,
+        )?;
         set_next_id(db, NEXT_SIGNED_PRE_KEY_ID_KEY, next_signed_id + 1)?;
         set_next_id(db, NEXT_KYBER_PRE_KEY_ID_KEY, next_kyber_id + 1)?;
 
@@ -159,16 +168,13 @@ impl PreKeyHelper {
     }
 
     /// Rotate the signed pre-key.
-    pub async fn rotate_signed_pre_key(
-        &self,
-        db: &Database,
-        keys_api: &KeysApi<'_>,
-    ) -> Result<()> {
+    pub async fn rotate_signed_pre_key(&self, db: &Database, keys_api: &KeysApi<'_>) -> Result<()> {
         debug!("rotating signed pre-key");
 
         let b64 = &base64::engine::general_purpose::STANDARD;
 
-        let identity_key_pair = db.get_identity_key_pair()
+        let identity_key_pair = db
+            .get_identity_key_pair()
             .map_err(|e| ManagerError::Other(format!("failed to get identity key pair: {e}")))?;
 
         let next_signed_id = get_next_id(db, NEXT_SIGNED_PRE_KEY_ID_KEY)?;
@@ -209,10 +215,16 @@ impl PreKeyHelper {
             kyber_pre_keys: Vec::new(),
         };
 
-        keys_api.upload_pre_keys(&upload, ServiceIdKind::Aci).await?;
+        keys_api
+            .upload_pre_keys(&upload, ServiceIdKind::Aci)
+            .await?;
 
         set_next_id(db, NEXT_SIGNED_PRE_KEY_ID_KEY, next_signed_id + 1)?;
-        set_next_id(db, NEXT_PRE_KEY_ID_KEY, next_pre_key_id + PRE_KEY_BATCH_SIZE)?;
+        set_next_id(
+            db,
+            NEXT_PRE_KEY_ID_KEY,
+            next_pre_key_id + PRE_KEY_BATCH_SIZE,
+        )?;
 
         info!(signed_pre_key_id = next_signed_id, "signed pre-key rotated");
         Ok(())
@@ -222,9 +234,9 @@ impl PreKeyHelper {
 /// Get the next ID counter from the key-value store.
 fn get_next_id(db: &Database, key: &str) -> Result<u32> {
     match db.get_kv_string(key)? {
-        Some(s) => s.parse::<u32>().map_err(|e| {
-            ManagerError::Other(format!("invalid next ID value for {key}: {e}"))
-        }),
+        Some(s) => s
+            .parse::<u32>()
+            .map_err(|e| ManagerError::Other(format!("invalid next ID value for {key}: {e}"))),
         None => Ok(1),
     }
 }

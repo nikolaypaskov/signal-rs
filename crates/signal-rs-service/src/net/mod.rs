@@ -1,6 +1,6 @@
 //! Network layer — HTTP client, WebSocket, and connection management.
 
-pub mod http;
-pub mod websocket;
 pub mod connection;
+pub mod http;
 mod tls;
+pub mod websocket;

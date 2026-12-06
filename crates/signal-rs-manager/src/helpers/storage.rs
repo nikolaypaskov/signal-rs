@@ -104,8 +104,9 @@ fn derive_item_key_from_record_ikm(record_ikm: &[u8], raw_id: &[u8]) -> Result<[
 
     let hkdf = Hkdf::<Sha256>::new(None, record_ikm);
     let mut key = [0u8; 32];
-    hkdf.expand(&info, &mut key)
-        .map_err(|e| ManagerError::Other(format!("HKDF expand (recordIkm→item key) failed: {e}")))?;
+    hkdf.expand(&info, &mut key).map_err(|e| {
+        ManagerError::Other(format!("HKDF expand (recordIkm→item key) failed: {e}"))
+    })?;
     Ok(key)
 }
 
@@ -209,11 +210,7 @@ impl StorageHelper {
     /// 3. Downloads any new or updated records
     /// 4. Merges them into the local store
     /// 5. Uploads any local changes
-    pub async fn sync(
-        &self,
-        db: &Database,
-        storage_api: &StorageApi<'_>,
-    ) -> Result<()> {
+    pub async fn sync(&self, db: &Database, storage_api: &StorageApi<'_>) -> Result<()> {
         debug!("starting storage sync");
 
         let local_version = get_manifest_version(db)?;
@@ -222,10 +219,7 @@ impl StorageHelper {
         let manifest_data = if local_version > 0 {
             match storage_api.get_manifest_if_different(local_version).await? {
                 Some(data) => {
-                    debug!(
-                        local_version,
-                        "newer manifest available, downloading"
-                    );
+                    debug!(local_version, "newer manifest available, downloading");
                     data
                 }
                 None => {
@@ -252,7 +246,10 @@ impl StorageHelper {
         );
 
         // Decode the outer StorageManifest protobuf
-        debug!(manifest_data_len = manifest_data.len(), "decoding StorageManifest protobuf");
+        debug!(
+            manifest_data_len = manifest_data.len(),
+            "decoding StorageManifest protobuf"
+        );
         let storage_manifest = StorageManifest::decode(manifest_data.as_slice())
             .map_err(|e| ManagerError::Other(format!("failed to decode StorageManifest: {e}")))?;
 
@@ -351,18 +348,15 @@ impl StorageHelper {
             }
 
             // Derive per-item key: use record_ikm (HKDF) if available, else storage_key (HMAC)
-            let item_key = match derive_effective_item_key(
-                &storage_key,
-                record_ikm.as_deref(),
-                &storage_id,
-            ) {
-                Ok(k) => k,
-                Err(e) => {
-                    warn!("failed to derive item key: {e}");
-                    skipped += 1;
-                    continue;
-                }
-            };
+            let item_key =
+                match derive_effective_item_key(&storage_key, record_ikm.as_deref(), &storage_id) {
+                    Ok(k) => k,
+                    Err(e) => {
+                        warn!("failed to derive item key: {e}");
+                        skipped += 1;
+                        continue;
+                    }
+                };
 
             let decrypted = match decrypt_aes256gcm(&item_key, encrypted_value) {
                 Ok(d) => d,
@@ -438,11 +432,7 @@ impl StorageHelper {
     /// Write pending local changes to the storage service.
     ///
     /// Encrypts and uploads any locally modified records to the server.
-    pub async fn push_changes(
-        &self,
-        db: &Database,
-        storage_api: &StorageApi<'_>,
-    ) -> Result<()> {
+    pub async fn push_changes(&self, db: &Database, storage_api: &StorageApi<'_>) -> Result<()> {
         debug!("pushing local changes to storage service");
 
         let local_version = get_manifest_version(db)?;
@@ -459,18 +449,19 @@ impl StorageHelper {
         let recipients = db.list_all_recipients()?;
         for r in &recipients {
             if let Some(ref storage_id) = r.storage_id
-                && let Some(ref storage_blob) = r.storage_record {
-                    let item_key = derive_item_key(&storage_key, storage_id)?;
-                    let encrypted = encrypt_aes256gcm(&item_key, storage_blob)?;
-                    insert_items.push(StorageItem {
-                        key: storage_id.clone(),
-                        value: encrypted,
-                    });
-                    identifiers.push(manifest_record::Identifier {
-                        raw: storage_id.clone(),
-                        r#type: manifest_record::identifier::Type::Contact as i32,
-                    });
-                }
+                && let Some(ref storage_blob) = r.storage_record
+            {
+                let item_key = derive_item_key(&storage_key, storage_id)?;
+                let encrypted = encrypt_aes256gcm(&item_key, storage_blob)?;
+                insert_items.push(StorageItem {
+                    key: storage_id.clone(),
+                    value: encrypted,
+                });
+                identifiers.push(manifest_record::Identifier {
+                    raw: storage_id.clone(),
+                    r#type: manifest_record::identifier::Type::Contact as i32,
+                });
+            }
         }
 
         // Build a ManifestRecord
@@ -506,10 +497,7 @@ impl StorageHelper {
 
         set_manifest_version(db, new_version)?;
 
-        info!(
-            version = new_version,
-            "storage changes pushed"
-        );
+        info!(version = new_version, "storage changes pushed");
 
         Ok(())
     }
@@ -518,11 +506,7 @@ impl StorageHelper {
     ///
     /// Downloads the manifest from the server, decrypts it using the
     /// storage key derived from the master key, and parses the contents.
-    pub async fn read_manifest(
-        &self,
-        db: &Database,
-        storage_api: &StorageApi<'_>,
-    ) -> Result<()> {
+    pub async fn read_manifest(&self, db: &Database, storage_api: &StorageApi<'_>) -> Result<()> {
         debug!("reading storage manifest");
 
         let manifest_data = storage_api.get_manifest().await?;
@@ -541,8 +525,9 @@ impl StorageHelper {
         if !storage_manifest.value.is_empty() {
             let manifest_key = derive_manifest_key(&storage_key, version)?;
             let decrypted = decrypt_aes256gcm(&manifest_key, &storage_manifest.value)?;
-            let manifest_record = ManifestRecord::decode(decrypted.as_slice())
-                .map_err(|e| ManagerError::Other(format!("failed to decode ManifestRecord: {e}")))?;
+            let manifest_record = ManifestRecord::decode(decrypted.as_slice()).map_err(|e| {
+                ManagerError::Other(format!("failed to decode ManifestRecord: {e}"))
+            })?;
 
             info!(
                 version,
@@ -704,11 +689,20 @@ fn merge_account(
         db.set_kv_string("account_username", &account.username)?;
     }
     db.set_kv_string("account_read_receipts", &account.read_receipts.to_string())?;
-    db.set_kv_string("account_typing_indicators", &account.typing_indicators.to_string())?;
+    db.set_kv_string(
+        "account_typing_indicators",
+        &account.typing_indicators.to_string(),
+    )?;
     db.set_kv_string("account_link_previews", &account.link_previews.to_string())?;
-    db.set_kv_string("account_sealed_sender_indicators", &account.sealed_sender_indicators.to_string())?;
+    db.set_kv_string(
+        "account_sealed_sender_indicators",
+        &account.sealed_sender_indicators.to_string(),
+    )?;
     if account.universal_expire_timer > 0 {
-        db.set_kv_string("account_universal_expire_timer", &account.universal_expire_timer.to_string())?;
+        db.set_kv_string(
+            "account_universal_expire_timer",
+            &account.universal_expire_timer.to_string(),
+        )?;
     }
 
     // Store the raw account record for future push
@@ -831,7 +825,10 @@ fn merge_call_link(
 
     // Store admin passkey separately if present.
     if !cl.admin_passkey.is_empty() {
-        db.set_kv_blob(&format!("call_link_admin:{root_key_hex}"), &cl.admin_passkey)?;
+        db.set_kv_blob(
+            &format!("call_link_admin:{root_key_hex}"),
+            &cl.admin_passkey,
+        )?;
     }
 
     debug!(root_key = %root_key_hex, "merged call_link record from storage");
@@ -952,9 +949,9 @@ pub fn process_storage_records(
 /// Get the current manifest version from the local store.
 fn get_manifest_version(db: &Database) -> Result<u64> {
     match db.get_kv_string(STORAGE_MANIFEST_VERSION_KEY)? {
-        Some(s) => s.parse::<u64>().map_err(|e| {
-            ManagerError::Other(format!("invalid manifest version: {e}"))
-        }),
+        Some(s) => s
+            .parse::<u64>()
+            .map_err(|e| ManagerError::Other(format!("invalid manifest version: {e}"))),
         None => Ok(0),
     }
 }
@@ -968,10 +965,14 @@ fn set_manifest_version(db: &Database, version: u64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use signal_rs_protos::{ContactRecord, GroupV2Record, AccountRecord, StorageItem};
+    use signal_rs_protos::{AccountRecord, ContactRecord, GroupV2Record, StorageItem};
 
     /// Helper: encrypt a protobuf record into a StorageItem using per-item key.
-    fn make_encrypted_item(storage_key: &[u8; 32], storage_id: &[u8], record: &StorageRecord) -> StorageItem {
+    fn make_encrypted_item(
+        storage_key: &[u8; 32],
+        storage_id: &[u8],
+        record: &StorageRecord,
+    ) -> StorageItem {
         let plaintext = record.encode_to_vec();
         let item_key = derive_item_key(storage_key, storage_id).unwrap();
         let encrypted = encrypt_aes256gcm(&item_key, &plaintext).unwrap();
@@ -1016,7 +1017,10 @@ mod tests {
 
         let r = db.get_recipient_by_aci(aci).unwrap().expect("should exist");
         assert_eq!(r.number.as_deref(), Some("+15551234567"));
-        assert_eq!(r.pni.as_deref(), Some("11111111-2222-3333-4444-555555555555"));
+        assert_eq!(
+            r.pni.as_deref(),
+            Some("11111111-2222-3333-4444-555555555555")
+        );
         assert_eq!(r.given_name.as_deref(), Some("Alice"));
         assert_eq!(r.family_name.as_deref(), Some("Smith"));
         assert_eq!(r.username.as_deref(), Some("alice.01"));
@@ -1094,7 +1098,10 @@ mod tests {
         use sha2::Digest;
         let expected_group_id = sha2::Sha256::digest(&master_key).to_vec();
 
-        let g = db.get_group_by_group_id(&expected_group_id).unwrap().expect("group should exist");
+        let g = db
+            .get_group_by_group_id(&expected_group_id)
+            .unwrap()
+            .expect("group should exist");
         assert_eq!(g.master_key, master_key);
         assert!(!g.blocked);
         assert!(g.profile_sharing);
@@ -1110,7 +1117,8 @@ mod tests {
         let group_id = sha2::Sha256::digest(&master_key).to_vec();
 
         // Insert a group first.
-        db.insert_group(&group_id, &master_key, &[0x00; 16]).unwrap();
+        db.insert_group(&group_id, &master_key, &[0x00; 16])
+            .unwrap();
 
         let group = GroupV2Record {
             master_key: master_key.clone(),
@@ -1162,7 +1170,9 @@ mod tests {
 
         // Verify all settings were stored.
         assert_eq!(
-            db.get_kv_blob(account_keys::PROFILE_KEY).unwrap().as_deref(),
+            db.get_kv_blob(account_keys::PROFILE_KEY)
+                .unwrap()
+                .as_deref(),
             Some(&[0xCC; 32][..])
         );
         assert_eq!(
@@ -1182,23 +1192,33 @@ mod tests {
             Some("bob.42")
         );
         assert_eq!(
-            db.get_kv_string("account_read_receipts").unwrap().as_deref(),
+            db.get_kv_string("account_read_receipts")
+                .unwrap()
+                .as_deref(),
             Some("true")
         );
         assert_eq!(
-            db.get_kv_string("account_typing_indicators").unwrap().as_deref(),
+            db.get_kv_string("account_typing_indicators")
+                .unwrap()
+                .as_deref(),
             Some("false")
         );
         assert_eq!(
-            db.get_kv_string("account_link_previews").unwrap().as_deref(),
+            db.get_kv_string("account_link_previews")
+                .unwrap()
+                .as_deref(),
             Some("true")
         );
         assert_eq!(
-            db.get_kv_string("account_sealed_sender_indicators").unwrap().as_deref(),
+            db.get_kv_string("account_sealed_sender_indicators")
+                .unwrap()
+                .as_deref(),
             Some("true")
         );
         assert_eq!(
-            db.get_kv_string("account_universal_expire_timer").unwrap().as_deref(),
+            db.get_kv_string("account_universal_expire_timer")
+                .unwrap()
+                .as_deref(),
             Some("3600")
         );
 
@@ -1216,28 +1236,34 @@ mod tests {
 
         // Build a contact record.
         let contact_record = StorageRecord {
-            record: Some(signal_rs_protos::storage_record::Record::Contact(ContactRecord {
-                aci: "11111111-1111-1111-1111-111111111111".to_string(),
-                given_name: "Contact1".to_string(),
-                ..Default::default()
-            })),
+            record: Some(signal_rs_protos::storage_record::Record::Contact(
+                ContactRecord {
+                    aci: "11111111-1111-1111-1111-111111111111".to_string(),
+                    given_name: "Contact1".to_string(),
+                    ..Default::default()
+                },
+            )),
         };
 
         // Build a group record.
         let group_record = StorageRecord {
-            record: Some(signal_rs_protos::storage_record::Record::GroupV2(GroupV2Record {
-                master_key: vec![0xDD; 32],
-                blocked: false,
-                ..Default::default()
-            })),
+            record: Some(signal_rs_protos::storage_record::Record::GroupV2(
+                GroupV2Record {
+                    master_key: vec![0xDD; 32],
+                    blocked: false,
+                    ..Default::default()
+                },
+            )),
         };
 
         // Build an account record.
         let account_record = StorageRecord {
-            record: Some(signal_rs_protos::storage_record::Record::Account(AccountRecord {
-                given_name: "Me".to_string(),
-                ..Default::default()
-            })),
+            record: Some(signal_rs_protos::storage_record::Record::Account(
+                AccountRecord {
+                    given_name: "Me".to_string(),
+                    ..Default::default()
+                },
+            )),
         };
 
         let items = vec![
@@ -1245,7 +1271,10 @@ mod tests {
             make_encrypted_item(&storage_key, &[0x20; 16], &group_record),
             make_encrypted_item(&storage_key, &[0x30; 16], &account_record),
             // An item with empty value should be skipped.
-            StorageItem { key: vec![0x40; 16], value: Vec::new() },
+            StorageItem {
+                key: vec![0x40; 16],
+                value: Vec::new(),
+            },
         ];
 
         let summary = process_storage_records(&db, &storage_key, None, &items).unwrap();
@@ -1256,7 +1285,9 @@ mod tests {
         assert_eq!(summary.skipped, 1);
 
         // Verify the contact was created.
-        let r = db.get_recipient_by_aci("11111111-1111-1111-1111-111111111111").unwrap();
+        let r = db
+            .get_recipient_by_aci("11111111-1111-1111-1111-111111111111")
+            .unwrap();
         assert!(r.is_some());
         assert_eq!(r.unwrap().given_name.as_deref(), Some("Contact1"));
 

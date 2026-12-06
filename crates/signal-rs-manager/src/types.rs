@@ -96,7 +96,11 @@ pub struct Device {
 impl fmt::Display for Device {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let name = self.name.as_deref().unwrap_or("(unnamed)");
-        write!(f, "Device {} ({}), last seen: {}", self.id, name, self.last_seen)
+        write!(
+            f,
+            "Device {} ({}), last seen: {}",
+            self.id, name, self.last_seen
+        )
     }
 }
 
@@ -176,7 +180,11 @@ impl fmt::Display for Identity {
             TrustLevel::TrustedUnverified => "TRUSTED_UNVERIFIED",
             TrustLevel::TrustedVerified => "TRUSTED_VERIFIED",
         };
-        write!(f, "{} [{}] fingerprint: {}", self.address, trust, self.fingerprint)
+        write!(
+            f,
+            "{} [{}] fingerprint: {}",
+            self.address, trust, self.fingerprint
+        )
     }
 }
 
@@ -237,4 +245,3 @@ fn display_trust_level(level: &TrustLevel) -> String {
         TrustLevel::TrustedVerified => "TRUSTED_VERIFIED".to_string(),
     }
 }
-

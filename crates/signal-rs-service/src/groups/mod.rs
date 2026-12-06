@@ -90,24 +90,19 @@ impl GroupMasterKey {
         let mut randomness = [0u8; 32];
         rand::thread_rng().fill_bytes(&mut randomness);
 
-        let encrypted = params.encrypt_blob_with_padding(
-            randomness,
-            title.as_bytes(),
-            0,
-        );
+        let encrypted = params.encrypt_blob_with_padding(randomness, title.as_bytes(), 0);
         Ok(encrypted)
     }
 
     /// Decrypt a group title using zkgroup blob decryption.
     pub fn decrypt_title(&self, encrypted: &[u8]) -> Result<String> {
         let params = self.zkgroup_secret_params();
-        let plaintext = params
-            .decrypt_blob_with_padding(encrypted)
-            .map_err(|e| ServiceError::InvalidResponse(format!("group title decrypt failed: {e}")))?;
+        let plaintext = params.decrypt_blob_with_padding(encrypted).map_err(|e| {
+            ServiceError::InvalidResponse(format!("group title decrypt failed: {e}"))
+        })?;
 
-        String::from_utf8(plaintext).map_err(|e| {
-            ServiceError::InvalidResponse(format!("group title not valid UTF-8: {e}"))
-        })
+        String::from_utf8(plaintext)
+            .map_err(|e| ServiceError::InvalidResponse(format!("group title not valid UTF-8: {e}")))
     }
 }
 

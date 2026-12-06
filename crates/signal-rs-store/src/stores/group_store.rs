@@ -180,9 +180,9 @@ impl Database {
                 |row| row.get(0),
             )
             .map_err(|_| StoreError::NotFound("group not found".into()))?;
-        let mut stmt = self.conn().prepare(
-            "SELECT * FROM group_v2_member WHERE group_id = ?1 ORDER BY _id",
-        )?;
+        let mut stmt = self
+            .conn()
+            .prepare("SELECT * FROM group_v2_member WHERE group_id = ?1 ORDER BY _id")?;
         let rows = stmt
             .query_map([gid], GroupV2Member::from_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -215,13 +215,11 @@ impl Database {
                 |row| row.get(0),
             )
             .map_err(|_| StoreError::NotFound("group not found".into()))?;
-        let count: i64 = self
-            .conn()
-            .query_row(
-                "SELECT COUNT(*) FROM group_v2_member WHERE group_id = ?1 AND recipient_id = ?2",
-                rusqlite::params![gid, recipient_id],
-                |row| row.get(0),
-            )?;
+        let count: i64 = self.conn().query_row(
+            "SELECT COUNT(*) FROM group_v2_member WHERE group_id = ?1 AND recipient_id = ?2",
+            rusqlite::params![gid, recipient_id],
+            |row| row.get(0),
+        )?;
         Ok(count > 0)
     }
 
@@ -237,10 +235,8 @@ impl Database {
             )
             .map_err(|_| StoreError::NotFound("group not found".into()))?;
         // Delete all existing members.
-        self.conn().execute(
-            "DELETE FROM group_v2_member WHERE group_id = ?1",
-            [gid],
-        )?;
+        self.conn()
+            .execute("DELETE FROM group_v2_member WHERE group_id = ?1", [gid])?;
         // Insert new members.
         let mut stmt = self.conn().prepare(
             "INSERT INTO group_v2_member (group_id, recipient_id, endorsement)
@@ -255,10 +251,9 @@ impl Database {
     /// Delete a group by primary key.
     pub fn delete_group(&self, id: i64) -> Result<()> {
         debug!(id, "deleting group");
-        let affected = self.conn().execute(
-            "DELETE FROM group_v2 WHERE _id = ?1",
-            [id],
-        )?;
+        let affected = self
+            .conn()
+            .execute("DELETE FROM group_v2 WHERE _id = ?1", [id])?;
         if affected == 0 {
             return Err(StoreError::NotFound(format!("group with id {id}")));
         }
@@ -283,14 +278,19 @@ mod tests {
         assert_eq!(loaded.master_key, master_key);
         assert!(!loaded.blocked);
 
-        let by_gid = db.get_group_by_group_id(&group_id).unwrap().expect("should find by group_id");
+        let by_gid = db
+            .get_group_by_group_id(&group_id)
+            .unwrap()
+            .expect("should find by group_id");
         assert_eq!(by_gid.id, id);
     }
 
     #[test]
     fn delete_group() {
         let db = Database::open_in_memory().unwrap();
-        let id = db.insert_group(&[0x10; 32], &[0x20; 32], &[0x30; 16]).unwrap();
+        let id = db
+            .insert_group(&[0x10; 32], &[0x20; 32], &[0x30; 16])
+            .unwrap();
         db.delete_group(id).unwrap();
         assert!(db.get_group_by_id(id).unwrap().is_none());
     }
@@ -298,8 +298,10 @@ mod tests {
     #[test]
     fn list_groups() {
         let db = Database::open_in_memory().unwrap();
-        db.insert_group(&[0xA0; 32], &[0xB0; 32], &[0xC0; 16]).unwrap();
-        db.insert_group(&[0xA1; 32], &[0xB1; 32], &[0xC1; 16]).unwrap();
+        db.insert_group(&[0xA0; 32], &[0xB0; 32], &[0xC0; 16])
+            .unwrap();
+        db.insert_group(&[0xA1; 32], &[0xB1; 32], &[0xC1; 16])
+            .unwrap();
 
         let groups = db.list_all_groups().unwrap();
         assert_eq!(groups.len(), 2);
@@ -314,9 +316,9 @@ mod tests {
         // distribution_id is a BLOB, so we need to query with the same bytes.
         // The method takes &str, but in the schema it is BLOB.
         // Since our distribution_id is stored as BLOB, let's test with the raw bytes string.
-        let found = db.get_group_by_distribution_id(
-            &String::from_utf8_lossy(&dist_id),
-        ).unwrap();
+        let found = db
+            .get_group_by_distribution_id(&String::from_utf8_lossy(&dist_id))
+            .unwrap();
         // This might not match because distribution_id is BLOB. Let's test the actual byte-based
         // retrieval instead.
         // Actually, since we store it as BLOB and search with string, this won't match.
@@ -329,7 +331,8 @@ mod tests {
     fn set_group_blocked() {
         let db = Database::open_in_memory().unwrap();
         let group_id = vec![0x01; 32];
-        db.insert_group(&group_id, &[0x02; 32], &[0x03; 16]).unwrap();
+        db.insert_group(&group_id, &[0x02; 32], &[0x03; 16])
+            .unwrap();
 
         db.set_group_blocked(&group_id, true).unwrap();
         let loaded = db.get_group_by_group_id(&group_id).unwrap().unwrap();
@@ -344,7 +347,8 @@ mod tests {
     fn update_group_data() {
         let db = Database::open_in_memory().unwrap();
         let group_id = vec![0x01; 32];
-        db.insert_group(&group_id, &[0x02; 32], &[0x03; 16]).unwrap();
+        db.insert_group(&group_id, &[0x02; 32], &[0x03; 16])
+            .unwrap();
 
         let data = vec![0xDE, 0xAD, 0xBE, 0xEF];
         db.update_group_data(&group_id, &data).unwrap();
@@ -356,10 +360,15 @@ mod tests {
     fn group_member_operations() {
         let db = Database::open_in_memory().unwrap();
         let group_id = vec![0x01; 32];
-        db.insert_group(&group_id, &[0x02; 32], &[0x03; 16]).unwrap();
+        db.insert_group(&group_id, &[0x02; 32], &[0x03; 16])
+            .unwrap();
 
-        let r1 = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-111111111111").unwrap();
-        let r2 = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-222222222222").unwrap();
+        let r1 = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-111111111111")
+            .unwrap();
+        let r2 = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-222222222222")
+            .unwrap();
 
         // Add members.
         db.add_group_member(&group_id, r1.id).unwrap();
@@ -387,11 +396,18 @@ mod tests {
     fn replace_group_members() {
         let db = Database::open_in_memory().unwrap();
         let group_id = vec![0x01; 32];
-        db.insert_group(&group_id, &[0x02; 32], &[0x03; 16]).unwrap();
+        db.insert_group(&group_id, &[0x02; 32], &[0x03; 16])
+            .unwrap();
 
-        let r1 = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-111111111111").unwrap();
-        let r2 = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-222222222222").unwrap();
-        let r3 = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-333333333333").unwrap();
+        let r1 = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-111111111111")
+            .unwrap();
+        let r2 = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-222222222222")
+            .unwrap();
+        let r3 = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-333333333333")
+            .unwrap();
 
         // Start with r1, r2.
         db.add_group_member(&group_id, r1.id).unwrap();
@@ -399,7 +415,8 @@ mod tests {
         assert_eq!(db.list_group_members(&group_id).unwrap().len(), 2);
 
         // Replace with r2, r3.
-        db.replace_group_members(&group_id, &[r2.id, r3.id]).unwrap();
+        db.replace_group_members(&group_id, &[r2.id, r3.id])
+            .unwrap();
         let members = db.list_group_members(&group_id).unwrap();
         assert_eq!(members.len(), 2);
         assert!(!db.is_group_member(&group_id, r1.id).unwrap());

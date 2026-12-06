@@ -4,8 +4,8 @@
 //! user-agent strings, and error handling.
 
 use bytes::Bytes;
-use serde::de::DeserializeOwned;
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use std::time::Duration;
 
 use crate::config::ServiceConfig;
@@ -117,7 +117,9 @@ impl HttpClient {
     /// Perform an authenticated PUT request against the storage/groups host.
     pub async fn put_to_storage(&self, path: &str, body: Bytes) -> Result<Bytes> {
         let url = self.storage_path_url(path);
-        let mut req = self.inner.put(&url)
+        let mut req = self
+            .inner
+            .put(&url)
             .header("Content-Type", "application/octet-stream")
             .body(body);
         if let Some(auth) = self.authorization_header() {
@@ -133,7 +135,9 @@ impl HttpClient {
     /// Perform an authenticated PATCH request against the storage/groups host.
     pub async fn patch_storage(&self, path: &str, body: Bytes) -> Result<Bytes> {
         let url = self.storage_path_url(path);
-        let mut req = self.inner.patch(&url)
+        let mut req = self
+            .inner
+            .patch(&url)
             .header("Content-Type", "application/octet-stream")
             .body(body);
         if let Some(auth) = self.authorization_header() {
@@ -149,8 +153,7 @@ impl HttpClient {
     /// GET a JSON response from the storage/groups host, deserializing into `T`.
     pub async fn get_json_from_storage<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
         let url = self.storage_path_url(path);
-        let mut req = self.inner.get(&url)
-            .header("Accept", "application/json");
+        let mut req = self.inner.get(&url).header("Accept", "application/json");
         if let Some(auth) = self.authorization_header() {
             req = req.header("Authorization", auth);
         }
@@ -164,7 +167,9 @@ impl HttpClient {
     /// Perform an authenticated POST request with a raw body.
     pub async fn post(&self, path: &str, body: Bytes) -> Result<Bytes> {
         let url = self.url(path);
-        let mut req = self.inner.post(&url)
+        let mut req = self
+            .inner
+            .post(&url)
             .header("Content-Type", "application/octet-stream")
             .body(body);
         if let Some(auth) = self.authorization_header() {
@@ -180,7 +185,9 @@ impl HttpClient {
     /// Perform an authenticated PUT request with a raw body.
     pub async fn put(&self, path: &str, body: Bytes) -> Result<Bytes> {
         let url = self.url(path);
-        let mut req = self.inner.put(&url)
+        let mut req = self
+            .inner
+            .put(&url)
             .header("Content-Type", "application/octet-stream")
             .body(body);
         if let Some(auth) = self.authorization_header() {
@@ -215,8 +222,7 @@ impl HttpClient {
     pub async fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
         let url = self.url(path);
         tracing::debug!(url = %url, "GET JSON request");
-        let mut req = self.inner.get(&url)
-            .header("Accept", "application/json");
+        let mut req = self.inner.get(&url).header("Accept", "application/json");
         if let Some(auth) = self.authorization_header() {
             // Log username portion only (not the full header which contains the password)
             if let Some(creds) = &self.credentials {
@@ -239,7 +245,9 @@ impl HttpClient {
     ) -> Result<T> {
         let url = self.url(path);
         tracing::debug!(url = %url, "PUT JSON request");
-        let mut req = self.inner.put(&url)
+        let mut req = self
+            .inner
+            .put(&url)
             .header("Content-Type", "application/json")
             .header("Accept", "application/json")
             .json(body);
@@ -263,7 +271,9 @@ impl HttpClient {
         body: &B,
     ) -> Result<T> {
         let url = self.url(path);
-        let mut req = self.inner.post(&url)
+        let mut req = self
+            .inner
+            .post(&url)
             .header("Content-Type", "application/json")
             .header("Accept", "application/json")
             .json(body);
@@ -284,7 +294,9 @@ impl HttpClient {
         body: &B,
     ) -> Result<T> {
         let url = self.url(path);
-        let resp = self.inner.post(&url)
+        let resp = self
+            .inner
+            .post(&url)
             .header("Content-Type", "application/json")
             .header("Accept", "application/json")
             .json(body)
@@ -303,7 +315,9 @@ impl HttpClient {
         body: &B,
     ) -> Result<T> {
         let url = self.url(path);
-        let mut req = self.inner.patch(&url)
+        let mut req = self
+            .inner
+            .patch(&url)
             .header("Content-Type", "application/json")
             .header("Accept", "application/json")
             .json(body);
@@ -318,13 +332,11 @@ impl HttpClient {
     }
 
     /// PUT a JSON body without expecting a response body.
-    pub async fn put_json_no_response<B: Serialize>(
-        &self,
-        path: &str,
-        body: &B,
-    ) -> Result<()> {
+    pub async fn put_json_no_response<B: Serialize>(&self, path: &str, body: &B) -> Result<()> {
         let url = self.url(path);
-        let mut req = self.inner.put(&url)
+        let mut req = self
+            .inner
+            .put(&url)
             .header("Content-Type", "application/json")
             .json(body);
         if let Some(auth) = self.authorization_header() {
@@ -348,7 +360,9 @@ impl HttpClient {
         body: &B,
     ) -> Result<T> {
         let url = self.url(path);
-        let resp = self.inner.put(&url)
+        let resp = self
+            .inner
+            .put(&url)
             .header("Content-Type", "application/json")
             .header("Accept", "application/json")
             .json(body)
@@ -371,7 +385,9 @@ impl HttpClient {
 
     /// PUT raw bytes to a URL with the given content type.
     pub async fn put_bytes(&self, url: &str, data: &[u8], content_type: &str) -> Result<()> {
-        let resp = self.inner.put(url)
+        let resp = self
+            .inner
+            .put(url)
             .header("Content-Type", content_type)
             .body(data.to_vec())
             .send()
@@ -385,7 +401,9 @@ impl HttpClient {
     /// Perform an authenticated PATCH request with a raw body.
     pub async fn patch(&self, path: &str, body: Bytes) -> Result<Bytes> {
         let url = self.url(path);
-        let mut req = self.inner.patch(&url)
+        let mut req = self
+            .inner
+            .patch(&url)
             .header("Content-Type", "application/octet-stream")
             .body(body);
         if let Some(auth) = self.authorization_header() {
@@ -410,7 +428,9 @@ impl HttpClient {
         unidentified_access_key: &str,
     ) -> Result<T> {
         let url = self.url(path);
-        let resp = self.inner.put(&url)
+        let resp = self
+            .inner
+            .put(&url)
             .header("Content-Type", "application/json")
             .header("Accept", "application/json")
             .header("Unidentified-Access-Key", unidentified_access_key)
@@ -426,7 +446,9 @@ impl HttpClient {
     /// Perform an authenticated DELETE request with a JSON body.
     pub async fn delete_with_json_body<B: Serialize>(&self, path: &str, body: &B) -> Result<()> {
         let url = self.url(path);
-        let mut req = self.inner.delete(&url)
+        let mut req = self
+            .inner
+            .delete(&url)
             .header("Content-Type", "application/json")
             .json(body);
         if let Some(auth) = self.authorization_header() {
@@ -447,8 +469,7 @@ impl HttpClient {
         header_value: &str,
     ) -> Result<Bytes> {
         let url = self.url(path);
-        let mut req = self.inner.get(&url)
-            .header(header_name, header_value);
+        let mut req = self.inner.get(&url).header(header_name, header_value);
         if let Some(auth) = self.authorization_header() {
             req = req.header("Authorization", auth);
         }
@@ -467,7 +488,9 @@ impl HttpClient {
         header_value: &str,
     ) -> Result<T> {
         let url = self.url(path);
-        let mut req = self.inner.get(&url)
+        let mut req = self
+            .inner
+            .get(&url)
             .header("Accept", "application/json")
             .header(header_name, header_value);
         if let Some(auth) = self.authorization_header() {
@@ -483,7 +506,9 @@ impl HttpClient {
     /// GET a JSON response without authentication.
     pub async fn get_json_unauthenticated<T: DeserializeOwned>(&self, path: &str) -> Result<T> {
         let url = self.url(path);
-        let resp = self.inner.get(&url)
+        let resp = self
+            .inner
+            .get(&url)
             .header("Accept", "application/json")
             .send()
             .await?;
@@ -520,7 +545,9 @@ impl HttpClient {
 
     /// Perform a GET request to an absolute URL with a custom auth header.
     pub async fn get_abs_with_auth(&self, url: &str, auth: &str) -> Result<Bytes> {
-        let resp = self.inner.get(url)
+        let resp = self
+            .inner
+            .get(url)
             .header("Authorization", auth)
             .send()
             .await?;
@@ -532,7 +559,9 @@ impl HttpClient {
 
     /// Perform a PUT request with a raw body to an absolute URL with a custom auth header.
     pub async fn put_abs_with_auth(&self, url: &str, body: Bytes, auth: &str) -> Result<Bytes> {
-        let resp = self.inner.put(url)
+        let resp = self
+            .inner
+            .put(url)
             .header("Content-Type", "application/octet-stream")
             .header("Authorization", auth)
             .body(body)
@@ -545,8 +574,15 @@ impl HttpClient {
     }
 
     /// Perform a PUT request with a protobuf body to an absolute URL with a custom auth header.
-    pub async fn put_abs_protobuf_with_auth(&self, url: &str, body: Bytes, auth: &str) -> Result<Bytes> {
-        let resp = self.inner.put(url)
+    pub async fn put_abs_protobuf_with_auth(
+        &self,
+        url: &str,
+        body: Bytes,
+        auth: &str,
+    ) -> Result<Bytes> {
+        let resp = self
+            .inner
+            .put(url)
             .header("Content-Type", "application/x-protobuf")
             .header("Authorization", auth)
             .body(body)
@@ -560,7 +596,9 @@ impl HttpClient {
 
     /// Perform a DELETE request to an absolute URL with a custom auth header.
     pub async fn delete_abs_with_auth(&self, url: &str, auth: &str) -> Result<()> {
-        let resp = self.inner.delete(url)
+        let resp = self
+            .inner
+            .delete(url)
             .header("Authorization", auth)
             .send()
             .await?;
@@ -571,8 +609,15 @@ impl HttpClient {
     }
 
     /// Perform a DELETE request with a JSON body to an absolute URL with a custom auth header.
-    pub async fn delete_abs_with_json_body_and_auth<B: Serialize>(&self, url: &str, body: &B, auth: &str) -> Result<()> {
-        let resp = self.inner.delete(url)
+    pub async fn delete_abs_with_json_body_and_auth<B: Serialize>(
+        &self,
+        url: &str,
+        body: &B,
+        auth: &str,
+    ) -> Result<()> {
+        let resp = self
+            .inner
+            .delete(url)
             .header("Content-Type", "application/json")
             .header("Authorization", auth)
             .json(body)
@@ -630,7 +675,9 @@ impl HttpClient {
             423 => {
                 // Registration locked (PIN required)
                 let seconds = truncated.parse::<u64>().unwrap_or(3600);
-                Err(ServiceError::RegistrationLocked(Duration::from_secs(seconds)))
+                Err(ServiceError::RegistrationLocked(Duration::from_secs(
+                    seconds,
+                )))
             }
             428 => Err(ServiceError::CaptchaRequired),
             500..=599 => Err(ServiceError::ServerError(truncated.to_string())),

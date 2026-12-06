@@ -187,7 +187,8 @@ impl IdentityKeyPair {
     ///
     /// Converts the Curve25519 private key to an Ed25519 signing key.
     pub fn sign(&self, message: &[u8]) -> Result<Vec<u8>, ProtocolError> {
-        let secret_bytes: [u8; 32] = self.private_key
+        let secret_bytes: [u8; 32] = self
+            .private_key
             .as_slice()
             .try_into()
             .map_err(|_| ProtocolError::InvalidKey("invalid private key length".into()))?;
@@ -226,9 +227,12 @@ impl IdentityKeyPair {
         let compressed = point.compress();
 
         let verifying_key = ed25519_dalek::VerifyingKey::from_bytes(&compressed.to_bytes())
-            .map_err(|e| ProtocolError::InvalidKey(format!("failed to derive verifying key: {e}")))?;
+            .map_err(|e| {
+                ProtocolError::InvalidKey(format!("failed to derive verifying key: {e}"))
+            })?;
 
-        let signature = ed25519_dalek::hazmat::raw_sign::<Sha512>(&expanded_key, message, &verifying_key);
+        let signature =
+            ed25519_dalek::hazmat::raw_sign::<Sha512>(&expanded_key, message, &verifying_key);
         Ok(signature.to_bytes().to_vec())
     }
 

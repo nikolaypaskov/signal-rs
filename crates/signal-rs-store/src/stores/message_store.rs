@@ -126,11 +126,7 @@ impl Database {
                  WHERE thread_id = ?1 AND timestamp < ?2
                  ORDER BY timestamp DESC
                  LIMIT ?3",
-                vec![
-                    Box::new(thread_id),
-                    Box::new(ts),
-                    Box::new(limit as i64),
-                ],
+                vec![Box::new(thread_id), Box::new(ts), Box::new(limit as i64)],
             ),
             None => (
                 "SELECT * FROM message
@@ -142,7 +138,8 @@ impl Database {
         };
 
         let mut stmt = self.conn().prepare(sql)?;
-        let param_refs: Vec<&dyn rusqlite::types::ToSql> = params.iter().map(|p| p.as_ref()).collect();
+        let param_refs: Vec<&dyn rusqlite::types::ToSql> =
+            params.iter().map(|p| p.as_ref()).collect();
         let mut messages = stmt
             .query_map(param_refs.as_slice(), Message::from_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -183,10 +180,9 @@ impl Database {
     /// Delete a message by ID.
     pub fn delete_message(&self, id: i64) -> Result<()> {
         debug!(id, "deleting message");
-        let affected = self.conn().execute(
-            "DELETE FROM message WHERE _id = ?1",
-            [id],
-        )?;
+        let affected = self
+            .conn()
+            .execute("DELETE FROM message WHERE _id = ?1", [id])?;
         if affected == 0 {
             return Err(StoreError::NotFound(format!("message with id {id}")));
         }
@@ -213,7 +209,10 @@ impl Database {
         timestamp: i64,
         sender_id: i64,
     ) -> Result<Option<Message>> {
-        debug!(timestamp, sender_id, "loading message by timestamp and sender");
+        debug!(
+            timestamp,
+            sender_id, "loading message by timestamp and sender"
+        );
         let result = self
             .conn()
             .query_row(
@@ -261,13 +260,11 @@ impl Database {
     /// if the message was never edited.
     pub fn get_edit_history(&self, id: i64) -> Result<Option<String>> {
         debug!(id, "getting edit history");
-        let result = self
-            .conn()
-            .query_row(
-                "SELECT original_body FROM message WHERE _id = ?1",
-                [id],
-                |row| row.get::<_, Option<String>>(0),
-            );
+        let result = self.conn().query_row(
+            "SELECT original_body FROM message WHERE _id = ?1",
+            [id],
+            |row| row.get::<_, Option<String>>(0),
+        );
         match result {
             Ok(val) => Ok(val),
             Err(rusqlite::Error::QueryReturnedNoRows) => {
@@ -290,13 +287,11 @@ impl Database {
     /// Get the total unread count across all threads.
     pub fn get_total_unread_count(&self) -> Result<i64> {
         debug!("getting total unread count");
-        let count: i64 = self
-            .conn()
-            .query_row(
-                "SELECT COALESCE(SUM(unread_count), 0) FROM thread",
-                [],
-                |row| row.get(0),
-            )?;
+        let count: i64 = self.conn().query_row(
+            "SELECT COALESCE(SUM(unread_count), 0) FROM thread",
+            [],
+            |row| row.get(0),
+        )?;
         Ok(count)
     }
 
@@ -336,23 +331,19 @@ impl Database {
     /// Get the number of messages in a thread.
     pub fn get_message_count_for_thread(&self, thread_id: i64) -> Result<i64> {
         debug!(thread_id, "counting messages for thread");
-        let count: i64 = self
-            .conn()
-            .query_row(
-                "SELECT COUNT(*) FROM message WHERE thread_id = ?1",
-                [thread_id],
-                |row| row.get(0),
-            )?;
+        let count: i64 = self.conn().query_row(
+            "SELECT COUNT(*) FROM message WHERE thread_id = ?1",
+            [thread_id],
+            |row| row.get(0),
+        )?;
         Ok(count)
     }
 
     /// Delete all messages in a thread.
     pub fn delete_all_messages_in_thread(&self, thread_id: i64) -> Result<()> {
         debug!(thread_id, "deleting all messages in thread");
-        self.conn().execute(
-            "DELETE FROM message WHERE thread_id = ?1",
-            [thread_id],
-        )?;
+        self.conn()
+            .execute("DELETE FROM message WHERE thread_id = ?1", [thread_id])?;
         Ok(())
     }
 
@@ -371,7 +362,10 @@ impl Database {
     // -- Thread operations --------------------------------------------------
 
     /// Get or create a thread for a 1-on-1 conversation.
-    pub fn get_or_create_thread_for_recipient(&self, recipient_id: i64) -> Result<crate::models::thread::Thread> {
+    pub fn get_or_create_thread_for_recipient(
+        &self,
+        recipient_id: i64,
+    ) -> Result<crate::models::thread::Thread> {
         use crate::models::thread::Thread;
         debug!(recipient_id, "get or create thread for recipient");
 
@@ -398,7 +392,10 @@ impl Database {
     }
 
     /// Get or create a thread for a group conversation.
-    pub fn get_or_create_thread_for_group(&self, group_id: i64) -> Result<crate::models::thread::Thread> {
+    pub fn get_or_create_thread_for_group(
+        &self,
+        group_id: i64,
+    ) -> Result<crate::models::thread::Thread> {
         use crate::models::thread::Thread;
         debug!(group_id, "get or create thread for group");
 
@@ -410,10 +407,8 @@ impl Database {
             return Ok(thread);
         }
 
-        self.conn().execute(
-            "INSERT INTO thread (group_id) VALUES (?1)",
-            [group_id],
-        )?;
+        self.conn()
+            .execute("INSERT INTO thread (group_id) VALUES (?1)", [group_id])?;
         let id = self.conn().last_insert_rowid();
         self.conn()
             .query_row(
@@ -434,13 +429,16 @@ impl Database {
         // Create threads for all recipients that have an ACI or phone number
         // and don't already have a thread.
         let recipient_ids: Vec<i64> = {
-            let mut stmt = self.conn().prepare(
-                "SELECT r._id FROM recipient r
+            let mut stmt = self
+                .conn()
+                .prepare(
+                    "SELECT r._id FROM recipient r
                  LEFT JOIN thread t ON t.recipient_id = r._id
                  WHERE t._id IS NULL
                    AND (r.aci IS NOT NULL OR r.number IS NOT NULL)
                    AND r.hidden = 0",
-            ).map_err(crate::error::StoreError::Database)?;
+                )
+                .map_err(crate::error::StoreError::Database)?;
             stmt.query_map([], |row| row.get(0))
                 .map_err(crate::error::StoreError::Database)?
                 .collect::<rusqlite::Result<Vec<_>>>()
@@ -453,11 +451,14 @@ impl Database {
 
         // Create threads for all groups that don't already have a thread.
         let group_ids: Vec<i64> = {
-            let mut stmt = self.conn().prepare(
-                "SELECT g._id FROM group_v2 g
+            let mut stmt = self
+                .conn()
+                .prepare(
+                    "SELECT g._id FROM group_v2 g
                  LEFT JOIN thread t ON t.group_id = g._id
                  WHERE t._id IS NULL",
-            ).map_err(crate::error::StoreError::Database)?;
+                )
+                .map_err(crate::error::StoreError::Database)?;
             stmt.query_map([], |row| row.get(0))
                 .map_err(crate::error::StoreError::Database)?
                 .collect::<rusqlite::Result<Vec<_>>>()
@@ -475,9 +476,9 @@ impl Database {
     pub fn list_threads(&self) -> Result<Vec<crate::models::thread::Thread>> {
         use crate::models::thread::Thread;
         debug!("listing threads");
-        let mut stmt = self.conn().prepare(
-            "SELECT * FROM thread ORDER BY last_message_timestamp DESC NULLS LAST",
-        )?;
+        let mut stmt = self
+            .conn()
+            .prepare("SELECT * FROM thread ORDER BY last_message_timestamp DESC NULLS LAST")?;
         let rows = stmt
             .query_map([], Thread::from_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -485,8 +486,16 @@ impl Database {
     }
 
     /// Update the thread's last message timestamp and unread count.
-    pub fn update_thread_on_message(&self, thread_id: i64, timestamp: i64, is_incoming: bool) -> Result<()> {
-        debug!(thread_id, timestamp, is_incoming, "updating thread on new message");
+    pub fn update_thread_on_message(
+        &self,
+        thread_id: i64,
+        timestamp: i64,
+        is_incoming: bool,
+    ) -> Result<()> {
+        debug!(
+            thread_id,
+            timestamp, is_incoming, "updating thread on new message"
+        );
         if is_incoming {
             self.conn().execute(
                 "UPDATE thread SET last_message_timestamp = ?1, unread_count = unread_count + 1
@@ -547,14 +556,11 @@ impl Database {
     pub fn delete_thread(&self, thread_id: i64) -> Result<()> {
         debug!(thread_id, "deleting thread");
         // Delete messages first.
-        self.conn().execute(
-            "DELETE FROM message WHERE thread_id = ?1",
-            [thread_id],
-        )?;
-        let affected = self.conn().execute(
-            "DELETE FROM thread WHERE _id = ?1",
-            [thread_id],
-        )?;
+        self.conn()
+            .execute("DELETE FROM message WHERE thread_id = ?1", [thread_id])?;
+        let affected = self
+            .conn()
+            .execute("DELETE FROM thread WHERE _id = ?1", [thread_id])?;
         if affected == 0 {
             return Err(StoreError::NotFound(format!("thread with id {thread_id}")));
         }
@@ -562,7 +568,10 @@ impl Database {
     }
 
     /// Get a thread by ID.
-    pub fn get_thread_by_id(&self, thread_id: i64) -> Result<Option<crate::models::thread::Thread>> {
+    pub fn get_thread_by_id(
+        &self,
+        thread_id: i64,
+    ) -> Result<Option<crate::models::thread::Thread>> {
         use crate::models::thread::Thread;
         debug!(thread_id, "loading thread by id");
         let result = self
@@ -624,7 +633,9 @@ impl Database {
                 Ok(ThreadSummary {
                     thread_id: row.get("thread_id")?,
                     recipient_id: row.get("recipient_id")?,
-                    group_id: row.get::<_, Option<i64>>("group_id")?.map(|id| id.to_string()),
+                    group_id: row
+                        .get::<_, Option<i64>>("group_id")?
+                        .map(|id| id.to_string()),
                     display_name: row.get("display_name")?,
                     last_message_body: row.get("last_message_body")?,
                     last_message_timestamp: row.get("last_message_timestamp")?,
@@ -681,9 +692,9 @@ impl Database {
     /// Get all reactions for a message, ordered by timestamp.
     pub fn get_reactions_for_message(&self, message_id: i64) -> Result<Vec<Reaction>> {
         debug!(message_id, "loading reactions for message");
-        let mut stmt = self.conn().prepare(
-            "SELECT * FROM reaction WHERE message_id = ?1 ORDER BY timestamp_ms",
-        )?;
+        let mut stmt = self
+            .conn()
+            .prepare("SELECT * FROM reaction WHERE message_id = ?1 ORDER BY timestamp_ms")?;
         let rows = stmt
             .query_map([message_id], Reaction::from_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -716,14 +727,13 @@ impl Database {
         message_id: i64,
     ) -> Result<Vec<crate::models::message::Mention>> {
         debug!(message_id, "loading mentions for message");
-        let msg = self.get_message_by_id(message_id)?
+        let msg = self
+            .get_message_by_id(message_id)?
             .ok_or_else(|| StoreError::NotFound(format!("message with id {message_id}")))?;
         match msg.mentions {
             Some(json) => {
-                let mentions: Vec<crate::models::message::Mention> =
-                    serde_json::from_str(&json).map_err(|e| {
-                        StoreError::InvalidData(format!("invalid mentions JSON: {e}"))
-                    })?;
+                let mentions: Vec<crate::models::message::Mention> = serde_json::from_str(&json)
+                    .map_err(|e| StoreError::InvalidData(format!("invalid mentions JSON: {e}")))?;
                 Ok(mentions)
             }
             None => Ok(vec![]),
@@ -756,9 +766,9 @@ impl Database {
     /// Get recent calls, ordered by timestamp descending.
     pub fn get_recent_calls(&self, limit: u32) -> Result<Vec<CallLogEntry>> {
         debug!(limit, "loading recent calls");
-        let mut stmt = self.conn().prepare(
-            "SELECT * FROM call_log ORDER BY timestamp_ms DESC LIMIT ?1",
-        )?;
+        let mut stmt = self
+            .conn()
+            .prepare("SELECT * FROM call_log ORDER BY timestamp_ms DESC LIMIT ?1")?;
         let rows = stmt
             .query_map([limit], CallLogEntry::from_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -768,9 +778,9 @@ impl Database {
     /// Get calls with a specific peer, ordered by timestamp descending.
     pub fn get_calls_with_peer(&self, peer_aci: &str) -> Result<Vec<CallLogEntry>> {
         debug!(peer_aci, "loading calls with peer");
-        let mut stmt = self.conn().prepare(
-            "SELECT * FROM call_log WHERE peer_aci = ?1 ORDER BY timestamp_ms DESC",
-        )?;
+        let mut stmt = self
+            .conn()
+            .prepare("SELECT * FROM call_log WHERE peer_aci = ?1 ORDER BY timestamp_ms DESC")?;
         let rows = stmt
             .query_map([peer_aci], CallLogEntry::from_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -787,13 +797,51 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
 
         // Create a recipient and thread.
-        let r = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap();
+        let r = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+            .unwrap();
         let thread = db.get_or_create_thread_for_recipient(r.id).unwrap();
 
         // Insert messages.
-        let m1 = db.insert_message(thread.id, Some(r.id), 1000, None, Some("hello"), MessageType::Normal, None, None, None).unwrap();
-        let m2 = db.insert_message(thread.id, Some(r.id), 2000, None, Some("world"), MessageType::Normal, None, None, None).unwrap();
-        let _m3 = db.insert_message(thread.id, None, 3000, None, Some("reply"), MessageType::Normal, None, None, None).unwrap();
+        let m1 = db
+            .insert_message(
+                thread.id,
+                Some(r.id),
+                1000,
+                None,
+                Some("hello"),
+                MessageType::Normal,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        let m2 = db
+            .insert_message(
+                thread.id,
+                Some(r.id),
+                2000,
+                None,
+                Some("world"),
+                MessageType::Normal,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        let _m3 = db
+            .insert_message(
+                thread.id,
+                None,
+                3000,
+                None,
+                Some("reply"),
+                MessageType::Normal,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
 
         // Get messages for thread.
         let msgs = db.get_messages_by_thread(thread.id, 10, None).unwrap();
@@ -802,7 +850,9 @@ mod tests {
         assert_eq!(msgs[2].body.as_deref(), Some("reply"));
 
         // Pagination.
-        let older = db.get_messages_by_thread(thread.id, 10, Some(2000)).unwrap();
+        let older = db
+            .get_messages_by_thread(thread.id, 10, Some(2000))
+            .unwrap();
         assert_eq!(older.len(), 1);
         assert_eq!(older[0].body.as_deref(), Some("hello"));
 
@@ -824,7 +874,9 @@ mod tests {
     fn thread_operations() {
         let db = Database::open_in_memory().unwrap();
 
-        let r = db.get_or_create_recipient("11111111-2222-3333-4444-555555555555").unwrap();
+        let r = db
+            .get_or_create_recipient("11111111-2222-3333-4444-555555555555")
+            .unwrap();
         let thread = db.get_or_create_thread_for_recipient(r.id).unwrap();
 
         // Should return the same thread on second call.
@@ -847,22 +899,57 @@ mod tests {
     #[test]
     fn get_message_by_timestamp_and_sender() {
         let db = Database::open_in_memory().unwrap();
-        let r = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap();
+        let r = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+            .unwrap();
         let thread = db.get_or_create_thread_for_recipient(r.id).unwrap();
 
-        let mid = db.insert_message(thread.id, Some(r.id), 1000, None, Some("hello"), MessageType::Normal, None, None, None).unwrap();
+        let mid = db
+            .insert_message(
+                thread.id,
+                Some(r.id),
+                1000,
+                None,
+                Some("hello"),
+                MessageType::Normal,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
 
-        let found = db.get_message_by_timestamp_and_sender(1000, r.id).unwrap().unwrap();
+        let found = db
+            .get_message_by_timestamp_and_sender(1000, r.id)
+            .unwrap()
+            .unwrap();
         assert_eq!(found.id, mid);
-        assert!(db.get_message_by_timestamp_and_sender(9999, r.id).unwrap().is_none());
+        assert!(
+            db.get_message_by_timestamp_and_sender(9999, r.id)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
     fn update_message_body() {
         let db = Database::open_in_memory().unwrap();
-        let r = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap();
+        let r = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+            .unwrap();
         let thread = db.get_or_create_thread_for_recipient(r.id).unwrap();
-        let mid = db.insert_message(thread.id, Some(r.id), 1000, None, Some("original"), MessageType::Normal, None, None, None).unwrap();
+        let mid = db
+            .insert_message(
+                thread.id,
+                Some(r.id),
+                1000,
+                None,
+                Some("original"),
+                MessageType::Normal,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
 
         db.update_message_body(mid, "edited").unwrap();
         let loaded = db.get_message_by_id(mid).unwrap().unwrap();
@@ -872,9 +959,23 @@ mod tests {
     #[test]
     fn mark_message_deleted() {
         let db = Database::open_in_memory().unwrap();
-        let r = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap();
+        let r = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+            .unwrap();
         let thread = db.get_or_create_thread_for_recipient(r.id).unwrap();
-        let mid = db.insert_message(thread.id, Some(r.id), 1000, None, Some("hello"), MessageType::Normal, None, None, None).unwrap();
+        let mid = db
+            .insert_message(
+                thread.id,
+                Some(r.id),
+                1000,
+                None,
+                Some("hello"),
+                MessageType::Normal,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
 
         db.mark_message_deleted(mid).unwrap();
         let loaded = db.get_message_by_id(mid).unwrap().unwrap();
@@ -885,8 +986,12 @@ mod tests {
     #[test]
     fn unread_counts() {
         let db = Database::open_in_memory().unwrap();
-        let r1 = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-111111111111").unwrap();
-        let r2 = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-222222222222").unwrap();
+        let r1 = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-111111111111")
+            .unwrap();
+        let r2 = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-222222222222")
+            .unwrap();
         let t1 = db.get_or_create_thread_for_recipient(r1.id).unwrap();
         let t2 = db.get_or_create_thread_for_recipient(r2.id).unwrap();
 
@@ -902,12 +1007,47 @@ mod tests {
     #[test]
     fn search_messages() {
         let db = Database::open_in_memory().unwrap();
-        let r = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap();
+        let r = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+            .unwrap();
         let thread = db.get_or_create_thread_for_recipient(r.id).unwrap();
 
-        db.insert_message(thread.id, Some(r.id), 1000, None, Some("hello world"), MessageType::Normal, None, None, None).unwrap();
-        db.insert_message(thread.id, Some(r.id), 2000, None, Some("goodbye world"), MessageType::Normal, None, None, None).unwrap();
-        db.insert_message(thread.id, Some(r.id), 3000, None, Some("something else"), MessageType::Normal, None, None, None).unwrap();
+        db.insert_message(
+            thread.id,
+            Some(r.id),
+            1000,
+            None,
+            Some("hello world"),
+            MessageType::Normal,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        db.insert_message(
+            thread.id,
+            Some(r.id),
+            2000,
+            None,
+            Some("goodbye world"),
+            MessageType::Normal,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        db.insert_message(
+            thread.id,
+            Some(r.id),
+            3000,
+            None,
+            Some("something else"),
+            MessageType::Normal,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
 
         let results = db.search_messages("world").unwrap();
         assert_eq!(results.len(), 2);
@@ -919,12 +1059,47 @@ mod tests {
     #[test]
     fn message_count_and_delete_all_in_thread() {
         let db = Database::open_in_memory().unwrap();
-        let r = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap();
+        let r = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+            .unwrap();
         let thread = db.get_or_create_thread_for_recipient(r.id).unwrap();
 
-        db.insert_message(thread.id, Some(r.id), 1000, None, Some("msg1"), MessageType::Normal, None, None, None).unwrap();
-        db.insert_message(thread.id, Some(r.id), 2000, None, Some("msg2"), MessageType::Normal, None, None, None).unwrap();
-        db.insert_message(thread.id, Some(r.id), 3000, None, Some("msg3"), MessageType::Normal, None, None, None).unwrap();
+        db.insert_message(
+            thread.id,
+            Some(r.id),
+            1000,
+            None,
+            Some("msg1"),
+            MessageType::Normal,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        db.insert_message(
+            thread.id,
+            Some(r.id),
+            2000,
+            None,
+            Some("msg2"),
+            MessageType::Normal,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        db.insert_message(
+            thread.id,
+            Some(r.id),
+            3000,
+            None,
+            Some("msg3"),
+            MessageType::Normal,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
 
         assert_eq!(db.get_message_count_for_thread(thread.id).unwrap(), 3);
 
@@ -935,11 +1110,14 @@ mod tests {
     #[test]
     fn thread_draft_pin_archive() {
         let db = Database::open_in_memory().unwrap();
-        let r = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap();
+        let r = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+            .unwrap();
         let thread = db.get_or_create_thread_for_recipient(r.id).unwrap();
 
         // Draft
-        db.update_thread_draft(thread.id, Some("hello draft")).unwrap();
+        db.update_thread_draft(thread.id, Some("hello draft"))
+            .unwrap();
         let loaded = db.get_thread_by_id(thread.id).unwrap().unwrap();
         assert_eq!(loaded.draft.as_deref(), Some("hello draft"));
         db.update_thread_draft(thread.id, None).unwrap();
@@ -971,10 +1149,23 @@ mod tests {
     #[test]
     fn delete_thread() {
         let db = Database::open_in_memory().unwrap();
-        let r = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap();
+        let r = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+            .unwrap();
         let thread = db.get_or_create_thread_for_recipient(r.id).unwrap();
 
-        db.insert_message(thread.id, Some(r.id), 1000, None, Some("msg"), MessageType::Normal, None, None, None).unwrap();
+        db.insert_message(
+            thread.id,
+            Some(r.id),
+            1000,
+            None,
+            Some("msg"),
+            MessageType::Normal,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
 
         db.delete_thread(thread.id).unwrap();
         assert!(db.get_thread_by_id(thread.id).unwrap().is_none());
@@ -988,12 +1179,25 @@ mod tests {
     fn list_thread_summaries() {
         let db = Database::open_in_memory().unwrap();
 
-        let mut r = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap();
+        let mut r = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+            .unwrap();
         r.profile_given_name = Some("Alice".into());
         db.update_recipient(&r).unwrap();
 
         let thread = db.get_or_create_thread_for_recipient(r.id).unwrap();
-        db.insert_message(thread.id, Some(r.id), 1000, None, Some("hello"), MessageType::Normal, None, None, None).unwrap();
+        db.insert_message(
+            thread.id,
+            Some(r.id),
+            1000,
+            None,
+            Some("hello"),
+            MessageType::Normal,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
         db.update_thread_on_message(thread.id, 1000, true).unwrap();
 
         let summaries = db.list_thread_summaries().unwrap();
@@ -1007,26 +1211,57 @@ mod tests {
     #[test]
     fn insert_message_with_expiry_and_delete_expired() {
         let db = Database::open_in_memory().unwrap();
-        let r = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap();
+        let r = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+            .unwrap();
         let thread = db.get_or_create_thread_for_recipient(r.id).unwrap();
 
         // Insert a message that expires at t=5000
-        let m1 = db.insert_message_with_expiry(
-            thread.id, Some(r.id), 1000, None, Some("expiring"),
-            MessageType::Normal, None, Some(4), None, Some(5000),
-        ).unwrap();
+        let m1 = db
+            .insert_message_with_expiry(
+                thread.id,
+                Some(r.id),
+                1000,
+                None,
+                Some("expiring"),
+                MessageType::Normal,
+                None,
+                Some(4),
+                None,
+                Some(5000),
+            )
+            .unwrap();
 
         // Insert a message that never expires
-        let m2 = db.insert_message(
-            thread.id, Some(r.id), 2000, None, Some("permanent"),
-            MessageType::Normal, None, None, None,
-        ).unwrap();
+        let m2 = db
+            .insert_message(
+                thread.id,
+                Some(r.id),
+                2000,
+                None,
+                Some("permanent"),
+                MessageType::Normal,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
 
         // Insert another expiring message at t=10000
-        let m3 = db.insert_message_with_expiry(
-            thread.id, Some(r.id), 3000, None, Some("later expiry"),
-            MessageType::Normal, None, Some(7), None, Some(10000),
-        ).unwrap();
+        let m3 = db
+            .insert_message_with_expiry(
+                thread.id,
+                Some(r.id),
+                3000,
+                None,
+                Some("later expiry"),
+                MessageType::Normal,
+                None,
+                Some(7),
+                None,
+                Some(10000),
+            )
+            .unwrap();
 
         // Verify the expires_at was stored
         let loaded = db.get_message_by_id(m1).unwrap().unwrap();
@@ -1059,9 +1294,23 @@ mod tests {
     #[test]
     fn reaction_add_and_query() {
         let db = Database::open_in_memory().unwrap();
-        let r = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap();
+        let r = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+            .unwrap();
         let thread = db.get_or_create_thread_for_recipient(r.id).unwrap();
-        let mid = db.insert_message(thread.id, Some(r.id), 1000, None, Some("hello"), MessageType::Normal, None, None, None).unwrap();
+        let mid = db
+            .insert_message(
+                thread.id,
+                Some(r.id),
+                1000,
+                None,
+                Some("hello"),
+                MessageType::Normal,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
 
         let sender1 = "11111111-1111-1111-1111-111111111111";
         let sender2 = "22222222-2222-2222-2222-222222222222";
@@ -1079,9 +1328,23 @@ mod tests {
     #[test]
     fn reaction_upsert_replaces_emoji() {
         let db = Database::open_in_memory().unwrap();
-        let r = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap();
+        let r = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+            .unwrap();
         let thread = db.get_or_create_thread_for_recipient(r.id).unwrap();
-        let mid = db.insert_message(thread.id, Some(r.id), 1000, None, Some("hello"), MessageType::Normal, None, None, None).unwrap();
+        let mid = db
+            .insert_message(
+                thread.id,
+                Some(r.id),
+                1000,
+                None,
+                Some("hello"),
+                MessageType::Normal,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
 
         let sender = "11111111-1111-1111-1111-111111111111";
         db.add_reaction(mid, sender, "\u{1f44d}", 2000).unwrap();
@@ -1097,9 +1360,23 @@ mod tests {
     #[test]
     fn reaction_remove() {
         let db = Database::open_in_memory().unwrap();
-        let r = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap();
+        let r = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+            .unwrap();
         let thread = db.get_or_create_thread_for_recipient(r.id).unwrap();
-        let mid = db.insert_message(thread.id, Some(r.id), 1000, None, Some("hello"), MessageType::Normal, None, None, None).unwrap();
+        let mid = db
+            .insert_message(
+                thread.id,
+                Some(r.id),
+                1000,
+                None,
+                Some("hello"),
+                MessageType::Normal,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
 
         let sender = "11111111-1111-1111-1111-111111111111";
         db.add_reaction(mid, sender, "\u{1f44d}", 2000).unwrap();
@@ -1115,9 +1392,23 @@ mod tests {
     #[test]
     fn reaction_summary() {
         let db = Database::open_in_memory().unwrap();
-        let r = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap();
+        let r = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+            .unwrap();
         let thread = db.get_or_create_thread_for_recipient(r.id).unwrap();
-        let mid = db.insert_message(thread.id, Some(r.id), 1000, None, Some("hello"), MessageType::Normal, None, None, None).unwrap();
+        let mid = db
+            .insert_message(
+                thread.id,
+                Some(r.id),
+                1000,
+                None,
+                Some("hello"),
+                MessageType::Normal,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
 
         db.add_reaction(mid, "aci-1", "\u{1f44d}", 2000).unwrap();
         db.add_reaction(mid, "aci-2", "\u{1f44d}", 2001).unwrap();
@@ -1131,9 +1422,23 @@ mod tests {
     #[test]
     fn reactions_cascade_on_message_delete() {
         let db = Database::open_in_memory().unwrap();
-        let r = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap();
+        let r = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+            .unwrap();
         let thread = db.get_or_create_thread_for_recipient(r.id).unwrap();
-        let mid = db.insert_message(thread.id, Some(r.id), 1000, None, Some("hello"), MessageType::Normal, None, None, None).unwrap();
+        let mid = db
+            .insert_message(
+                thread.id,
+                Some(r.id),
+                1000,
+                None,
+                Some("hello"),
+                MessageType::Normal,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
 
         db.add_reaction(mid, "aci-1", "\u{1f44d}", 2000).unwrap();
         db.add_reaction(mid, "aci-2", "\u{2764}", 2001).unwrap();
@@ -1150,14 +1455,28 @@ mod tests {
     #[test]
     fn insert_and_get_mentions() {
         let db = Database::open_in_memory().unwrap();
-        let r = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap();
+        let r = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+            .unwrap();
         let thread = db.get_or_create_thread_for_recipient(r.id).unwrap();
 
-        let mentions_json = r#"[{"start":0,"length":5,"uuid":"11111111-1111-1111-1111-111111111111"}]"#;
-        let mid = db.insert_message_full(
-            thread.id, Some(r.id), 1000, None, Some("@User hello"), MessageType::Normal,
-            None, None, None, None, Some(mentions_json),
-        ).unwrap();
+        let mentions_json =
+            r#"[{"start":0,"length":5,"uuid":"11111111-1111-1111-1111-111111111111"}]"#;
+        let mid = db
+            .insert_message_full(
+                thread.id,
+                Some(r.id),
+                1000,
+                None,
+                Some("@User hello"),
+                MessageType::Normal,
+                None,
+                None,
+                None,
+                None,
+                Some(mentions_json),
+            )
+            .unwrap();
 
         let loaded = db.get_message_by_id(mid).unwrap().unwrap();
         assert_eq!(loaded.mentions.as_deref(), Some(mentions_json));
@@ -1172,9 +1491,23 @@ mod tests {
     #[test]
     fn get_mentions_empty_for_no_mentions() {
         let db = Database::open_in_memory().unwrap();
-        let r = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap();
+        let r = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+            .unwrap();
         let thread = db.get_or_create_thread_for_recipient(r.id).unwrap();
-        let mid = db.insert_message(thread.id, Some(r.id), 1000, None, Some("hello"), MessageType::Normal, None, None, None).unwrap();
+        let mid = db
+            .insert_message(
+                thread.id,
+                Some(r.id),
+                1000,
+                None,
+                Some("hello"),
+                MessageType::Normal,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
 
         let mentions = db.get_mentions_for_message(mid).unwrap();
         assert!(mentions.is_empty());
@@ -1185,9 +1518,23 @@ mod tests {
     #[test]
     fn edit_preserves_original_body() {
         let db = Database::open_in_memory().unwrap();
-        let r = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap();
+        let r = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+            .unwrap();
         let thread = db.get_or_create_thread_for_recipient(r.id).unwrap();
-        let mid = db.insert_message(thread.id, Some(r.id), 1000, None, Some("original text"), MessageType::Normal, None, None, None).unwrap();
+        let mid = db
+            .insert_message(
+                thread.id,
+                Some(r.id),
+                1000,
+                None,
+                Some("original text"),
+                MessageType::Normal,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
 
         // First edit.
         db.update_message_body(mid, "edited text").unwrap();
@@ -1205,9 +1552,23 @@ mod tests {
     #[test]
     fn get_edit_history_returns_original() {
         let db = Database::open_in_memory().unwrap();
-        let r = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap();
+        let r = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+            .unwrap();
         let thread = db.get_or_create_thread_for_recipient(r.id).unwrap();
-        let mid = db.insert_message(thread.id, Some(r.id), 1000, None, Some("v1"), MessageType::Normal, None, None, None).unwrap();
+        let mid = db
+            .insert_message(
+                thread.id,
+                Some(r.id),
+                1000,
+                None,
+                Some("v1"),
+                MessageType::Normal,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
 
         // No edits yet.
         assert!(db.get_edit_history(mid).unwrap().is_none());
@@ -1223,8 +1584,18 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
 
         let peer = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
-        db.insert_call("call-1", peer, "AUDIO", "INCOMING", 1000, None, "MISSED").unwrap();
-        db.insert_call("call-2", peer, "VIDEO", "OUTGOING", 2000, Some(120), "ANSWERED").unwrap();
+        db.insert_call("call-1", peer, "AUDIO", "INCOMING", 1000, None, "MISSED")
+            .unwrap();
+        db.insert_call(
+            "call-2",
+            peer,
+            "VIDEO",
+            "OUTGOING",
+            2000,
+            Some(120),
+            "ANSWERED",
+        )
+        .unwrap();
 
         let calls = db.get_recent_calls(10).unwrap();
         assert_eq!(calls.len(), 2);
@@ -1245,9 +1616,28 @@ mod tests {
         let peer1 = "11111111-1111-1111-1111-111111111111";
         let peer2 = "22222222-2222-2222-2222-222222222222";
 
-        db.insert_call("call-1", peer1, "AUDIO", "INCOMING", 1000, None, "MISSED").unwrap();
-        db.insert_call("call-2", peer2, "AUDIO", "OUTGOING", 2000, Some(60), "ANSWERED").unwrap();
-        db.insert_call("call-3", peer1, "VIDEO", "INCOMING", 3000, Some(30), "ANSWERED").unwrap();
+        db.insert_call("call-1", peer1, "AUDIO", "INCOMING", 1000, None, "MISSED")
+            .unwrap();
+        db.insert_call(
+            "call-2",
+            peer2,
+            "AUDIO",
+            "OUTGOING",
+            2000,
+            Some(60),
+            "ANSWERED",
+        )
+        .unwrap();
+        db.insert_call(
+            "call-3",
+            peer1,
+            "VIDEO",
+            "INCOMING",
+            3000,
+            Some(30),
+            "ANSWERED",
+        )
+        .unwrap();
 
         let calls = db.get_calls_with_peer(peer1).unwrap();
         assert_eq!(calls.len(), 2);
@@ -1265,7 +1655,16 @@ mod tests {
         let peer = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
 
         for i in 0..5 {
-            db.insert_call(&format!("call-{i}"), peer, "AUDIO", "INCOMING", i * 1000, None, "MISSED").unwrap();
+            db.insert_call(
+                &format!("call-{i}"),
+                peer,
+                "AUDIO",
+                "INCOMING",
+                i * 1000,
+                None,
+                "MISSED",
+            )
+            .unwrap();
         }
 
         let calls = db.get_recent_calls(3).unwrap();
@@ -1278,12 +1677,47 @@ mod tests {
     #[test]
     fn fts5_search_messages() {
         let db = Database::open_in_memory().unwrap();
-        let r = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap();
+        let r = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+            .unwrap();
         let thread = db.get_or_create_thread_for_recipient(r.id).unwrap();
 
-        db.insert_message(thread.id, Some(r.id), 1000, None, Some("hello world"), MessageType::Normal, None, None, None).unwrap();
-        db.insert_message(thread.id, Some(r.id), 2000, None, Some("goodbye world"), MessageType::Normal, None, None, None).unwrap();
-        db.insert_message(thread.id, Some(r.id), 3000, None, Some("something else"), MessageType::Normal, None, None, None).unwrap();
+        db.insert_message(
+            thread.id,
+            Some(r.id),
+            1000,
+            None,
+            Some("hello world"),
+            MessageType::Normal,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        db.insert_message(
+            thread.id,
+            Some(r.id),
+            2000,
+            None,
+            Some("goodbye world"),
+            MessageType::Normal,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        db.insert_message(
+            thread.id,
+            Some(r.id),
+            3000,
+            None,
+            Some("something else"),
+            MessageType::Normal,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
 
         let results = db.search_messages("world").unwrap();
         assert_eq!(results.len(), 2);
@@ -1299,10 +1733,24 @@ mod tests {
     #[test]
     fn fts5_search_after_edit() {
         let db = Database::open_in_memory().unwrap();
-        let r = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap();
+        let r = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+            .unwrap();
         let thread = db.get_or_create_thread_for_recipient(r.id).unwrap();
 
-        let mid = db.insert_message(thread.id, Some(r.id), 1000, None, Some("original content"), MessageType::Normal, None, None, None).unwrap();
+        let mid = db
+            .insert_message(
+                thread.id,
+                Some(r.id),
+                1000,
+                None,
+                Some("original content"),
+                MessageType::Normal,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
 
         // Should find by original.
         let results = db.search_messages("original").unwrap();
@@ -1323,10 +1771,24 @@ mod tests {
     #[test]
     fn fts5_search_after_delete() {
         let db = Database::open_in_memory().unwrap();
-        let r = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap();
+        let r = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+            .unwrap();
         let thread = db.get_or_create_thread_for_recipient(r.id).unwrap();
 
-        let mid = db.insert_message(thread.id, Some(r.id), 1000, None, Some("find me"), MessageType::Normal, None, None, None).unwrap();
+        let mid = db
+            .insert_message(
+                thread.id,
+                Some(r.id),
+                1000,
+                None,
+                Some("find me"),
+                MessageType::Normal,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
 
         let results = db.search_messages("find").unwrap();
         assert_eq!(results.len(), 1);

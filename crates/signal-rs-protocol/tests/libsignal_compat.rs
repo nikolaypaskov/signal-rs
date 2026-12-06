@@ -53,8 +53,8 @@ async fn setup_test_session() -> TestSession {
     let bob_ik_serialized = bob_identity.identity_key().serialize();
     let bob_opk_pub_serialized = bob_opk.public_key.serialize();
 
-    let mut bob_store = InMemSignalProtocolStore::new(bob_identity, bob_reg_id)
-        .expect("create bob store");
+    let mut bob_store =
+        InMemSignalProtocolStore::new(bob_identity, bob_reg_id).expect("create bob store");
 
     {
         let record = SignedPreKeyRecord::new(
@@ -155,8 +155,11 @@ async fn signal_rs_encrypt_libsignal_decrypt() {
     let parsed = PreKeySignalMessage::try_from(t.prekey_msg_bytes.as_slice())
         .expect("libsignal should parse our PreKeySignalMessage");
 
-    eprintln!("[OK] libsignal parsed PreKeySignalMessage (version={}, reg_id={})",
-        parsed.message_version(), parsed.registration_id());
+    eprintln!(
+        "[OK] libsignal parsed PreKeySignalMessage (version={}, reg_id={})",
+        parsed.message_version(),
+        parsed.registration_id()
+    );
 
     let decrypted = message_decrypt_prekey(
         &parsed,
@@ -188,7 +191,9 @@ async fn signal_rs_seal_libsignal_unseal() {
     let alice_identity_pub_33 = t.alice_identity.public_key().serialize();
 
     // Get Bob's identity public key (33 bytes) for seal()
-    let bob_identity_pub_33 = t.bob_store.identity_store
+    let bob_identity_pub_33 = t
+        .bob_store
+        .identity_store
         .get_identity_key_pair()
         .await
         .expect("bob identity")
@@ -203,12 +208,9 @@ async fn signal_rs_seal_libsignal_unseal() {
     let trust_root = KeyPair::generate(&mut rng2);
     let server_key = KeyPair::generate(&mut rng2);
 
-    let server_cert = ServerCertificate::new(
-        1,
-        server_key.public_key,
-        &trust_root.private_key,
-        &mut rng2,
-    ).expect("create server cert");
+    let server_cert =
+        ServerCertificate::new(1, server_key.public_key, &trust_root.private_key, &mut rng2)
+            .expect("create server cert");
 
     // Create Alice's identity as a libsignal PublicKey for the SenderCertificate
     let alice_pub_key = PublicKey::try_from(alice_identity_pub_33).expect("valid alice pub key");
@@ -223,41 +225,54 @@ async fn signal_rs_seal_libsignal_unseal() {
         server_cert,
         &server_key.private_key,
         &mut rng2,
-    ).expect("create sender cert");
+    )
+    .expect("create sender cert");
 
-    let sender_cert_bytes = sender_cert.serialized().expect("serialize sender cert").to_vec();
+    let sender_cert_bytes = sender_cert
+        .serialized()
+        .expect("serialize sender cert")
+        .to_vec();
 
-    eprintln!("[OK] Built mock SenderCertificate ({} bytes)", sender_cert_bytes.len());
+    eprintln!(
+        "[OK] Built mock SenderCertificate ({} bytes)",
+        sender_cert_bytes.len()
+    );
 
     // Seal with our implementation
     let sealed = signal_rs_protocol::seal_sealed_sender(
-        &t.prekey_msg_bytes,    // inner PreKeySignalMessage
-        3,                       // wire type 3 = PreKey
+        &t.prekey_msg_bytes, // inner PreKeySignalMessage
+        3,                   // wire type 3 = PreKey
         &sender_cert_bytes,
         &t.alice_identity,
         &bob_identity_pub_33,
-        1,                       // RESENDABLE
-        None,                    // no group
+        1,    // RESENDABLE
+        None, // no group
     )
     .expect("seal should succeed");
 
-    eprintln!("[OK] Sealed sender message: {} bytes, version=0x{:02x}", sealed.len(), sealed[0]);
+    eprintln!(
+        "[OK] Sealed sender message: {} bytes, version=0x{:02x}",
+        sealed.len(),
+        sealed[0]
+    );
     assert_eq!(sealed[0], 0x11, "version byte should be 0x11 (V1)");
 
     // Unseal with libsignal's sealed_sender_decrypt_to_usmc
-    let usmc = sealed_sender_decrypt_to_usmc(
-        &sealed,
-        &t.bob_store.identity_store,
-    )
-    .await;
+    let usmc = sealed_sender_decrypt_to_usmc(&sealed, &t.bob_store.identity_store).await;
 
     match usmc {
         Ok(usmc) => {
             eprintln!("[OK] libsignal unsealed our sealed-sender message!");
             eprintln!("  msg_type: {:?}", usmc.msg_type());
             eprintln!("  content_hint: {:?}", usmc.content_hint());
-            eprintln!("  sender UUID: {}", usmc.sender().unwrap().sender_uuid().unwrap());
-            eprintln!("  sender device: {:?}", usmc.sender().unwrap().sender_device_id());
+            eprintln!(
+                "  sender UUID: {}",
+                usmc.sender().unwrap().sender_uuid().unwrap()
+            );
+            eprintln!(
+                "  sender device: {:?}",
+                usmc.sender().unwrap().sender_device_id()
+            );
 
             // Verify sender info
             assert_eq!(
@@ -272,7 +287,10 @@ async fn signal_rs_seal_libsignal_unseal() {
             // Try to parse the inner content as a PreKeySignalMessage
             let inner_parsed = PreKeySignalMessage::try_from(inner_content)
                 .expect("inner content should be a valid PreKeySignalMessage");
-            eprintln!("[OK] Inner PreKeySignalMessage parsed (version={})", inner_parsed.message_version());
+            eprintln!(
+                "[OK] Inner PreKeySignalMessage parsed (version={})",
+                inner_parsed.message_version()
+            );
 
             // Now decrypt the inner message
             let device_id = DeviceId::try_from(1u32).expect("valid device id");
@@ -337,7 +355,9 @@ async fn signal_rs_real_content_roundtrip() {
         let with_boundary = raw_proto.len() + 1;
         let padded_size = std::cmp::max(541, {
             let size_f = with_boundary as f64;
-            (1.05_f64).powf((size_f.ln() / 1.05_f64.ln()).ceil()).floor() as usize
+            (1.05_f64)
+                .powf((size_f.ln() / 1.05_f64.ln()).ceil())
+                .floor() as usize
         });
         let mut buf = Vec::with_capacity(padded_size);
         buf.extend_from_slice(&raw_proto);
@@ -352,7 +372,9 @@ async fn signal_rs_real_content_roundtrip() {
 
     // We need a fresh session since setup_test_session already encrypted one message.
     // Re-derive from the pre-key bundle stored in bob_store.
-    let bob_identity_pub_33 = t.bob_store.identity_store
+    let bob_identity_pub_33 = t
+        .bob_store
+        .identity_store
         .get_identity_key_pair()
         .await
         .expect("bob identity")
@@ -362,7 +384,9 @@ async fn signal_rs_real_content_roundtrip() {
 
     // Create a fresh session for this test
     let bob_spk_id: SignedPreKeyId = 1u32.into();
-    let bob_spk_record = t.bob_store.signed_pre_key_store
+    let bob_spk_record = t
+        .bob_store
+        .signed_pre_key_store
         .get_signed_pre_key(bob_spk_id)
         .await
         .expect("get SPK record");
@@ -370,7 +394,9 @@ async fn signal_rs_real_content_roundtrip() {
 
     // Get Bob's one-time pre-key
     let bob_opk_id: PreKeyId = 100u32.into();
-    let bob_opk_record = t.bob_store.pre_key_store
+    let bob_opk_record = t
+        .bob_store
+        .pre_key_store
         .get_pre_key(bob_opk_id)
         .await
         .expect("get OPK record");
@@ -378,7 +404,9 @@ async fn signal_rs_real_content_roundtrip() {
 
     // Get Bob's Kyber pre-key
     let bob_kyber_id: KyberPreKeyId = 200u32.into();
-    let bob_kyber_record = t.bob_store.kyber_pre_key_store
+    let bob_kyber_record = t
+        .bob_store
+        .kyber_pre_key_store
         .get_kyber_pre_key(bob_kyber_id)
         .await
         .expect("get Kyber record");
@@ -386,8 +414,8 @@ async fn signal_rs_real_content_roundtrip() {
 
     let (mut session, kyber_ct) = signal_rs_protocol::SessionRecord::new_from_pre_key(
         alice_identity,
-        &bob_identity_pub_33[1..],      // strip 0x05 prefix
-        &bob_spk_pub.serialize()[1..],   // strip 0x05 prefix
+        &bob_identity_pub_33[1..],     // strip 0x05 prefix
+        &bob_spk_pub.serialize()[1..], // strip 0x05 prefix
         Some(&bob_opk_pub.serialize()[1..]),
         Some(&bob_kyber_pub.serialize()),
     )
@@ -395,7 +423,11 @@ async fn signal_rs_real_content_roundtrip() {
 
     // Encrypt the padded Content proto
     let (cbc_ciphertext, counter, keys) = session.encrypt(&padded).expect("encrypt padded content");
-    eprintln!("[OK] Encrypted: {} bytes, counter={}", cbc_ciphertext.len(), counter);
+    eprintln!(
+        "[OK] Encrypted: {} bytes, counter={}",
+        cbc_ciphertext.len(),
+        counter
+    );
 
     let sender_ik = alice_identity.public_key().serialize();
     let receiver_ik = session.remote_identity_key();
@@ -430,21 +462,36 @@ async fn signal_rs_real_content_roundtrip() {
     let mut rng2 = rand_09::rng();
     let trust_root = KeyPair::generate(&mut rng2);
     let server_key = KeyPair::generate(&mut rng2);
-    let server_cert = ServerCertificate::new(1, server_key.public_key, &trust_root.private_key, &mut rng2)
-        .expect("server cert");
-    let alice_pub_key = PublicKey::try_from(alice_identity.public_key().serialize())
-        .expect("alice pub key");
+    let server_cert =
+        ServerCertificate::new(1, server_key.public_key, &trust_root.private_key, &mut rng2)
+            .expect("server cert");
+    let alice_pub_key =
+        PublicKey::try_from(alice_identity.public_key().serialize()).expect("alice pub key");
     let alice_device_id = DeviceId::try_from(1u32).expect("device id");
     let sender_cert = SenderCertificate::new(
-        t.alice_uuid.clone(), None, alice_pub_key, alice_device_id,
-        Timestamp::from_epoch_millis(u64::MAX - 1), server_cert, &server_key.private_key, &mut rng2,
-    ).expect("sender cert");
+        t.alice_uuid.clone(),
+        None,
+        alice_pub_key,
+        alice_device_id,
+        Timestamp::from_epoch_millis(u64::MAX - 1),
+        server_cert,
+        &server_key.private_key,
+        &mut rng2,
+    )
+    .expect("sender cert");
     let sender_cert_bytes = sender_cert.serialized().expect("serialize cert").to_vec();
 
     // Seal with our sealed sender
     let sealed = signal_rs_protocol::seal_sealed_sender(
-        &prekey_msg_bytes, 3, &sender_cert_bytes, alice_identity, &bob_identity_pub_33, 1, None,
-    ).expect("seal");
+        &prekey_msg_bytes,
+        3,
+        &sender_cert_bytes,
+        alice_identity,
+        &bob_identity_pub_33,
+        1,
+        None,
+    )
+    .expect("seal");
     eprintln!("[OK] Sealed: {} bytes", sealed.len());
 
     // Unseal with libsignal
@@ -455,8 +502,8 @@ async fn signal_rs_real_content_roundtrip() {
 
     // Decrypt with libsignal
     let inner_content = usmc.contents().unwrap();
-    let inner_parsed = PreKeySignalMessage::try_from(inner_content)
-        .expect("parse inner PreKeySignalMessage");
+    let inner_parsed =
+        PreKeySignalMessage::try_from(inner_content).expect("parse inner PreKeySignalMessage");
 
     let device_id = DeviceId::try_from(1u32).expect("valid device id");
     let alice_address = ProtocolAddress::new(t.alice_uuid.clone(), device_id);
@@ -490,19 +537,34 @@ async fn signal_rs_real_content_roundtrip() {
         }
         &bytes[..end]
     };
-    eprintln!("[OK] Unpadded: {} bytes (original proto was {} bytes)", unpadded.len(), raw_proto.len());
-    assert_eq!(unpadded.len(), raw_proto.len(), "unpadded size should match original proto");
+    eprintln!(
+        "[OK] Unpadded: {} bytes (original proto was {} bytes)",
+        unpadded.len(),
+        raw_proto.len()
+    );
+    assert_eq!(
+        unpadded.len(),
+        raw_proto.len(),
+        "unpadded size should match original proto"
+    );
 
     // Parse the Content proto
-    let decoded_content = signal_rs_protos::Content::decode(unpadded)
-        .expect("parse Content proto");
-    let decoded_dm = decoded_content.data_message.expect("should have DataMessage");
-    assert_eq!(decoded_dm.body.as_deref(), Some("Hello from signal-rs sealed sender!"));
+    let decoded_content = signal_rs_protos::Content::decode(unpadded).expect("parse Content proto");
+    let decoded_dm = decoded_content
+        .data_message
+        .expect("should have DataMessage");
+    assert_eq!(
+        decoded_dm.body.as_deref(),
+        Some("Hello from signal-rs sealed sender!")
+    );
     assert_eq!(decoded_dm.timestamp, Some(timestamp));
     assert_eq!(decoded_dm.profile_key.as_deref(), Some(&[0xAA; 32][..]));
 
     eprintln!("=== SUCCESS: Full real Content proto roundtrip works! ===");
     eprintln!("  body: {:?}", decoded_dm.body);
     eprintln!("  timestamp: {:?}", decoded_dm.timestamp);
-    eprintln!("  profile_key len: {:?}", decoded_dm.profile_key.as_ref().map(|k| k.len()));
+    eprintln!(
+        "  profile_key len: {:?}",
+        decoded_dm.profile_key.as_ref().map(|k| k.len())
+    );
 }

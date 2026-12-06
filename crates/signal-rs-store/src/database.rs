@@ -114,7 +114,11 @@ impl Database {
     pub fn migrate(&self) -> Result<()> {
         self.ensure_version_table()?;
         let current = self.get_schema_version()?;
-        debug!(current_version = current, target_version = CURRENT_VERSION, "checking migrations");
+        debug!(
+            current_version = current,
+            target_version = CURRENT_VERSION,
+            "checking migrations"
+        );
 
         if current >= CURRENT_VERSION {
             return Ok(());
@@ -124,9 +128,7 @@ impl Database {
             if version > current {
                 info!(version, "applying migration");
                 self.conn.execute_batch(sql).map_err(|e| {
-                    StoreError::Migration(format!(
-                        "failed to apply migration v{version}: {e}"
-                    ))
+                    StoreError::Migration(format!("failed to apply migration v{version}: {e}"))
                 })?;
                 self.set_schema_version(version)?;
             }
@@ -186,11 +188,11 @@ impl Database {
 
     /// Get a string value from the key_value table.
     pub fn get_kv_string(&self, key: &str) -> Result<Option<String>> {
-        let result = self.conn.query_row(
-            "SELECT value FROM key_value WHERE key = ?1",
-            [key],
-            |row| row.get::<_, String>(0),
-        );
+        let result =
+            self.conn
+                .query_row("SELECT value FROM key_value WHERE key = ?1", [key], |row| {
+                    row.get::<_, String>(0)
+                });
         match result {
             Ok(val) => Ok(Some(val)),
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
@@ -210,11 +212,11 @@ impl Database {
 
     /// Get a blob value from the key_value table.
     pub fn get_kv_blob(&self, key: &str) -> Result<Option<Vec<u8>>> {
-        let result = self.conn.query_row(
-            "SELECT value FROM key_value WHERE key = ?1",
-            [key],
-            |row| row.get::<_, Vec<u8>>(0),
-        );
+        let result =
+            self.conn
+                .query_row("SELECT value FROM key_value WHERE key = ?1", [key], |row| {
+                    row.get::<_, Vec<u8>>(0)
+                });
         match result {
             Ok(val) => Ok(Some(val)),
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
@@ -234,10 +236,8 @@ impl Database {
 
     /// Delete a key from the key_value table.
     pub fn delete_kv(&self, key: &str) -> Result<()> {
-        self.conn.execute(
-            "DELETE FROM key_value WHERE key = ?1",
-            [key],
-        )?;
+        self.conn
+            .execute("DELETE FROM key_value WHERE key = ?1", [key])?;
         Ok(())
     }
 
@@ -265,11 +265,12 @@ impl Database {
 
     /// Read the current schema version (0 if no version row exists).
     fn get_schema_version(&self) -> Result<u32> {
-        let version: Option<u32> = self.conn.query_row(
-            "SELECT version FROM _schema_version LIMIT 1",
-            [],
-            |row| row.get(0),
-        ).ok();
+        let version: Option<u32> = self
+            .conn
+            .query_row("SELECT version FROM _schema_version LIMIT 1", [], |row| {
+                row.get(0)
+            })
+            .ok();
         Ok(version.unwrap_or(0))
     }
 
@@ -289,21 +290,17 @@ impl Database {
 
     /// Store the schema version.
     fn set_schema_version(&self, version: u32) -> Result<()> {
-        let count: u32 = self.conn.query_row(
-            "SELECT COUNT(*) FROM _schema_version",
-            [],
-            |row| row.get(0),
-        )?;
+        let count: u32 =
+            self.conn
+                .query_row("SELECT COUNT(*) FROM _schema_version", [], |row| row.get(0))?;
         if count == 0 {
             self.conn.execute(
                 "INSERT INTO _schema_version (version) VALUES (?1)",
                 [version],
             )?;
         } else {
-            self.conn.execute(
-                "UPDATE _schema_version SET version = ?1",
-                [version],
-            )?;
+            self.conn
+                .execute("UPDATE _schema_version SET version = ?1", [version])?;
         }
         Ok(())
     }
@@ -350,11 +347,17 @@ mod tests {
         let db = Database::open_in_memory().expect("should open");
         assert_eq!(db.get_kv_string("test_key").unwrap(), None);
         db.set_kv_string("test_key", "test_value").unwrap();
-        assert_eq!(db.get_kv_string("test_key").unwrap(), Some("test_value".to_string()));
+        assert_eq!(
+            db.get_kv_string("test_key").unwrap(),
+            Some("test_value".to_string())
+        );
 
         // Overwrite
         db.set_kv_string("test_key", "new_value").unwrap();
-        assert_eq!(db.get_kv_string("test_key").unwrap(), Some("new_value".to_string()));
+        assert_eq!(
+            db.get_kv_string("test_key").unwrap(),
+            Some("new_value".to_string())
+        );
 
         // Delete
         db.delete_kv("test_key").unwrap();
@@ -377,7 +380,10 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        assert_eq!(db.get_kv_string("tx_key").unwrap(), Some("tx_value".to_string()));
+        assert_eq!(
+            db.get_kv_string("tx_key").unwrap(),
+            Some("tx_value".to_string())
+        );
     }
 
     #[test]

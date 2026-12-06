@@ -73,7 +73,10 @@ pub async fn run_pre_key_refresh_loop(
     db: &Database,
     keys_api: &KeysApi<'_>,
 ) {
-    info!("pre-key refresh scheduler started (interval: {:?})", PRE_KEY_REFRESH_INTERVAL);
+    info!(
+        "pre-key refresh scheduler started (interval: {:?})",
+        PRE_KEY_REFRESH_INTERVAL
+    );
     let helper = PreKeyHelper::new();
 
     // Run an initial check on startup

@@ -49,27 +49,18 @@ impl GroupHelper {
         is_attribute_change: bool,
     ) -> Result<()> {
         // Look up stored group data for access control settings
-        let stored_group = db
-            .get_group_by_group_id(group_id)?
-            .ok_or_else(|| {
-                ManagerError::InvalidGroup("group not found in local store".to_string())
-            })?;
+        let stored_group = db.get_group_by_group_id(group_id)?.ok_or_else(|| {
+            ManagerError::InvalidGroup("group not found in local store".to_string())
+        })?;
 
         // Determine caller's role from the group protobuf data
-        let caller_role = self.get_member_role_from_proto(
-            db,
-            &stored_group,
-            caller_uuid,
-        )?;
+        let caller_role = self.get_member_role_from_proto(db, &stored_group, caller_uuid)?;
 
         // Decode access control from stored group data (if available)
         let (attr_access, member_access) = if let Some(ref data) = stored_group.group_data {
             if let Ok(group_proto) = signal_rs_protos::Group::decode(data.as_slice()) {
                 let ac = group_proto.access_control.unwrap_or_default();
-                (
-                    ac.attributes.unwrap_or(0),
-                    ac.members.unwrap_or(0),
-                )
+                (ac.attributes.unwrap_or(0), ac.members.unwrap_or(0))
             } else {
                 default_access_control()
             }
@@ -80,26 +71,28 @@ impl GroupHelper {
         let admin_level = signal_rs_protos::access_control::AccessRequired::Administrator as i32;
 
         // Check attribute modification permission
-        if is_attribute_change && attr_access == admin_level
-            && caller_role != GroupMemberRole::Administrator {
-                return Err(ManagerError::PermissionDenied(
-                    "only administrators can change group attributes".to_string(),
-                ));
-            }
+        if is_attribute_change
+            && attr_access == admin_level
+            && caller_role != GroupMemberRole::Administrator
+        {
+            return Err(ManagerError::PermissionDenied(
+                "only administrators can change group attributes".to_string(),
+            ));
+        }
 
         // Check member modification permission
-        if is_member_change && member_access == admin_level
-            && caller_role != GroupMemberRole::Administrator {
-                return Err(ManagerError::PermissionDenied(
-                    "only administrators can add or remove members".to_string(),
-                ));
-            }
+        if is_member_change
+            && member_access == admin_level
+            && caller_role != GroupMemberRole::Administrator
+        {
+            return Err(ManagerError::PermissionDenied(
+                "only administrators can add or remove members".to_string(),
+            ));
+        }
 
         debug!(
             ?caller_role,
-            is_member_change,
-            is_attribute_change,
-            "permission check passed"
+            is_member_change, is_attribute_change, "permission check passed"
         );
         Ok(())
     }
@@ -120,23 +113,24 @@ impl GroupHelper {
 
         // Try to determine role from cached group protobuf
         if let Some(ref data) = stored_group.group_data
-            && let Ok(group_proto) = signal_rs_protos::Group::decode(data.as_slice()) {
-                for member_proto in &group_proto.members {
-                    if let Some(ref encrypted_user_id) = member_proto.user_id
-                        && let Ok(decrypted_uuid) =
-                            decrypt_uuid_with_params(&secret_params, encrypted_user_id)
-                            && &decrypted_uuid == member_uuid {
-                                let role = member_proto.role.unwrap_or(0);
-                                let admin_role =
-                                    signal_rs_protos::member::Role::Administrator as i32;
-                                return Ok(if role == admin_role {
-                                    GroupMemberRole::Administrator
-                                } else {
-                                    GroupMemberRole::Member
-                                });
-                            }
+            && let Ok(group_proto) = signal_rs_protos::Group::decode(data.as_slice())
+        {
+            for member_proto in &group_proto.members {
+                if let Some(ref encrypted_user_id) = member_proto.user_id
+                    && let Ok(decrypted_uuid) =
+                        decrypt_uuid_with_params(&secret_params, encrypted_user_id)
+                    && &decrypted_uuid == member_uuid
+                {
+                    let role = member_proto.role.unwrap_or(0);
+                    let admin_role = signal_rs_protos::member::Role::Administrator as i32;
+                    return Ok(if role == admin_role {
+                        GroupMemberRole::Administrator
+                    } else {
+                        GroupMemberRole::Member
+                    });
                 }
             }
+        }
 
         // Fall back to local membership list
         let store_members = db.list_group_members(&stored_group.group_id)?;
@@ -243,12 +237,8 @@ impl GroupHelper {
             avatar: None,
             disappearing_messages_timer: None,
             access_control: Some(signal_rs_protos::AccessControl {
-                attributes: Some(
-                    signal_rs_protos::access_control::AccessRequired::Member as i32,
-                ),
-                members: Some(
-                    signal_rs_protos::access_control::AccessRequired::Member as i32,
-                ),
+                attributes: Some(signal_rs_protos::access_control::AccessRequired::Member as i32),
+                members: Some(signal_rs_protos::access_control::AccessRequired::Member as i32),
                 add_from_invite_link: Some(
                     signal_rs_protos::access_control::AccessRequired::Unsatisfiable as i32,
                 ),
@@ -269,10 +259,8 @@ impl GroupHelper {
             debug!(error = %e, "group creation API call failed (local group created)");
         }
 
-        let group_id_b64 = base64::Engine::encode(
-            &base64::engine::general_purpose::STANDARD,
-            group_id,
-        );
+        let group_id_b64 =
+            base64::Engine::encode(&base64::engine::general_purpose::STANDARD, group_id);
 
         let group = Group {
             id: group_id_b64,
@@ -297,11 +285,9 @@ impl GroupHelper {
     ) -> Result<Group> {
         debug!(%group_id, "fetching group state");
 
-        let group_id_bytes = base64::Engine::decode(
-            &base64::engine::general_purpose::STANDARD,
-            group_id,
-        )
-        .map_err(|e| ManagerError::InvalidGroup(format!("invalid base64: {e}")))?;
+        let group_id_bytes =
+            base64::Engine::decode(&base64::engine::general_purpose::STANDARD, group_id)
+                .map_err(|e| ManagerError::InvalidGroup(format!("invalid base64: {e}")))?;
 
         let stored_group = db
             .get_group_by_group_id(&group_id_bytes)?
@@ -316,15 +302,17 @@ impl GroupHelper {
         let mut fetched_name = None;
         match groups_api.get_group(&secret_params_bytes).await {
             Ok(group_data) => {
-                debug!(data_len = group_data.len(), "fetched group data from server");
+                debug!(
+                    data_len = group_data.len(),
+                    "fetched group data from server"
+                );
                 // Attempt to decode and decrypt the group state protobuf
-                if let Ok(group_proto) =
-                    signal_rs_protos::Group::decode(group_data.as_slice())
-                {
+                if let Ok(group_proto) = signal_rs_protos::Group::decode(group_data.as_slice()) {
                     if let Some(title_bytes) = &group_proto.title
-                        && let Ok(title) = master_key.decrypt_title(title_bytes) {
-                            fetched_name = Some(title);
-                        }
+                        && let Ok(title) = master_key.decrypt_title(title_bytes)
+                    {
+                        fetched_name = Some(title);
+                    }
                     // Store the raw group data for future reference
                     if let Err(e) = db.update_group_data(&group_id_bytes, &group_data) {
                         debug!(error = %e, "failed to cache group data");
@@ -381,11 +369,9 @@ impl GroupHelper {
     ) -> Result<Group> {
         debug!(%group_id, ?name, "applying group change");
 
-        let group_id_bytes = base64::Engine::decode(
-            &base64::engine::general_purpose::STANDARD,
-            group_id,
-        )
-        .map_err(|e| ManagerError::InvalidGroup(format!("invalid base64: {e}")))?;
+        let group_id_bytes =
+            base64::Engine::decode(&base64::engine::general_purpose::STANDARD, group_id)
+                .map_err(|e| ManagerError::InvalidGroup(format!("invalid base64: {e}")))?;
 
         let stored_group = db
             .get_group_by_group_id(&group_id_bytes)?
@@ -474,11 +460,10 @@ impl GroupHelper {
             let encrypted_title = master_key
                 .encrypt_title(new_name)
                 .unwrap_or_else(|_| new_name.as_bytes().to_vec());
-            actions.modify_title = Some(
-                signal_rs_protos::group_change::actions::ModifyTitleAction {
+            actions.modify_title =
+                Some(signal_rs_protos::group_change::actions::ModifyTitleAction {
                     title: Some(encrypted_title),
-                },
-            );
+                });
         }
 
         // Serialize and push changes to server
@@ -532,11 +517,9 @@ impl GroupHelper {
     ) -> Result<()> {
         debug!(%group_id, "leaving group");
 
-        let group_id_bytes = base64::Engine::decode(
-            &base64::engine::general_purpose::STANDARD,
-            group_id,
-        )
-        .map_err(|e| ManagerError::InvalidGroup(format!("invalid base64: {e}")))?;
+        let group_id_bytes =
+            base64::Engine::decode(&base64::engine::general_purpose::STANDARD, group_id)
+                .map_err(|e| ManagerError::InvalidGroup(format!("invalid base64: {e}")))?;
 
         let stored_group = db
             .get_group_by_group_id(&group_id_bytes)?
@@ -590,9 +573,10 @@ impl GroupHelper {
 
         // Clear sender key shared state so new keys are distributed on rejoin
         if let Ok(dist_id) = parse_distribution_id(&stored_group.distribution_id)
-            && let Err(e) = db.clear_sender_key_shared(&dist_id) {
-                debug!(error = %e, "failed to clear sender key shared state");
-            }
+            && let Err(e) = db.clear_sender_key_shared(&dist_id)
+        {
+            debug!(error = %e, "failed to clear sender key shared state");
+        }
 
         info!(%group_id, "left group");
         Ok(())
@@ -652,10 +636,7 @@ impl GroupHelper {
         self_uuid: &Uuid,
         distribution_id: &Uuid,
     ) -> Result<SenderKeyRecord> {
-        let self_address = ProtocolAddress::new(
-            ServiceId::aci(*self_uuid),
-            DeviceId::PRIMARY,
-        );
+        let self_address = ProtocolAddress::new(ServiceId::aci(*self_uuid), DeviceId::PRIMARY);
 
         // Check if we already have a sender key
         if let Ok(Some(existing)) = db.load_sender_key(&self_address, *distribution_id) {
@@ -703,11 +684,7 @@ impl GroupHelper {
         distribution_id: &Uuid,
     ) -> Result<()> {
         let address_str = ServiceId::aci(*member_uuid).to_string();
-        db.mark_sender_key_shared(
-            &address_str,
-            DeviceId::PRIMARY.value(),
-            distribution_id,
-        )?;
+        db.mark_sender_key_shared(&address_str, DeviceId::PRIMARY.value(), distribution_id)?;
         Ok(())
     }
 
@@ -715,11 +692,7 @@ impl GroupHelper {
     ///
     /// Call this when the group membership changes (member added or removed)
     /// so that sender keys are redistributed to all members.
-    pub fn reset_sender_key_shared(
-        &self,
-        db: &Database,
-        distribution_id: &Uuid,
-    ) -> Result<()> {
+    pub fn reset_sender_key_shared(&self, db: &Database, distribution_id: &Uuid) -> Result<()> {
         db.clear_sender_key_shared(distribution_id)?;
         debug!(%distribution_id, "reset sender key shared state for group");
         Ok(())
@@ -825,10 +798,7 @@ fn parse_distribution_id(bytes: &[u8]) -> std::result::Result<Uuid, &'static str
 }
 
 /// Resolve a RecipientIdentifier to a (recipient_id, UUID) pair.
-fn resolve_member(
-    db: &Database,
-    recipient: &RecipientIdentifier,
-) -> Result<(i64, Uuid)> {
+fn resolve_member(db: &Database, recipient: &RecipientIdentifier) -> Result<(i64, Uuid)> {
     match recipient {
         RecipientIdentifier::Uuid(uuid) => {
             let r = db.get_or_create_recipient(&uuid.to_string())?;

@@ -2,7 +2,7 @@ use color_eyre::Result;
 
 use signal_rs_manager::manager::SignalManager;
 
-use super::{load_manager, GlobalOpts};
+use super::{GlobalOpts, load_manager};
 
 #[derive(clap::Args)]
 pub struct UpdateConfigurationArgs {
@@ -20,9 +20,15 @@ pub struct UpdateConfigurationArgs {
 }
 
 pub async fn execute(args: UpdateConfigurationArgs, global: &GlobalOpts) -> Result<()> {
-    let manager = load_manager(global.account.as_deref(), global.config.as_deref(), global.db_passphrase.as_deref())?;
+    let manager = load_manager(
+        global.account.as_deref(),
+        global.config.as_deref(),
+        global.db_passphrase.as_deref(),
+    )?;
 
-    let mut config = manager.get_configuration().await
+    let mut config = manager
+        .get_configuration()
+        .await
         .map_err(|e| color_eyre::eyre::eyre!("failed to get configuration: {e}"))?;
 
     if let Some(v) = args.read_receipts {
@@ -38,7 +44,9 @@ pub async fn execute(args: UpdateConfigurationArgs, global: &GlobalOpts) -> Resu
         config.unidentified_delivery_indicators = v;
     }
 
-    manager.update_configuration(config).await
+    manager
+        .update_configuration(config)
+        .await
         .map_err(|e| color_eyre::eyre::eyre!("failed to update configuration: {e}"))?;
 
     eprintln!("Configuration updated.");

@@ -4,18 +4,17 @@ use std::time::Instant;
 
 use color_eyre::Result;
 use crossterm::{
-    event as crossterm_event,
-    execute,
+    event as crossterm_event, execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen},
 };
-use ratatui::{backend::CrosstermBackend, Terminal};
+use ratatui::{Terminal, backend::CrosstermBackend};
 
 use crate::event::{Action, AppEvent, ConnectionStatusEvent};
+use crate::state::AppState;
 use crate::state::app_state::{
     ChatMessage, CommandId, ConfirmAction, ConnectionStatus, ConversationSummary, ReplyContext,
     SearchResult,
 };
-use crate::state::AppState;
 use crate::ui;
 
 /// A message to be sent over the network via the manager background task.
@@ -82,7 +81,9 @@ impl App {
         // appear in the conversation list even before any messages arrive.
         if let Some(ref db) = db {
             match db.ensure_threads_for_all_contacts_and_groups() {
-                Ok(n) if n > 0 => tracing::info!(created = n, "created threads for synced contacts/groups"),
+                Ok(n) if n > 0 => {
+                    tracing::info!(created = n, "created threads for synced contacts/groups")
+                }
                 Ok(_) => {}
                 Err(e) => tracing::warn!(%e, "failed to ensure threads for contacts/groups"),
             }
@@ -130,7 +131,9 @@ impl App {
         if let Ok(Some(val)) = db.get_kv_string("setting_read_receipts") {
             self.state.settings.read_receipts_enabled = val == "1";
         }
-        if let Ok(Some(phone)) = db.get_kv_string(signal_rs_store::database::account_keys::PHONE_NUMBER) {
+        if let Ok(Some(phone)) =
+            db.get_kv_string(signal_rs_store::database::account_keys::PHONE_NUMBER)
+        {
             self.state.settings.phone_number = Some(phone);
         }
     }
@@ -190,10 +193,7 @@ impl App {
 
             // Get the last message preview.
             let last_message = match db.get_messages_by_thread(thread.id, 1, None) {
-                Ok(msgs) => msgs
-                    .last()
-                    .and_then(|m| m.body.clone())
-                    .unwrap_or_default(),
+                Ok(msgs) => msgs.last().and_then(|m| m.body.clone()).unwrap_or_default(),
                 Err(_) => String::new(),
             };
 
@@ -259,16 +259,11 @@ impl App {
         let attachments = m
             .attachments_json
             .as_deref()
-            .and_then(|json| {
-                serde_json::from_str::<Vec<serde_json::Value>>(json).ok()
-            })
+            .and_then(|json| serde_json::from_str::<Vec<serde_json::Value>>(json).ok())
             .map(|arr| {
                 arr.iter()
                     .map(|v| crate::state::app_state::AttachmentInfo {
-                        file_name: v["fileName"]
-                            .as_str()
-                            .unwrap_or("file")
-                            .to_string(),
+                        file_name: v["fileName"].as_str().unwrap_or("file").to_string(),
                         content_type: v["contentType"]
                             .as_str()
                             .unwrap_or("application/octet-stream")
@@ -299,9 +294,7 @@ impl App {
         };
 
         // Load reaction summary from database.
-        let reactions = db
-            .get_reaction_summary(m.id)
-            .unwrap_or_default();
+        let reactions = db.get_reaction_summary(m.id).unwrap_or_default();
 
         // Check if this is a view-once message (expires_in set to a very short duration,
         // or we use the convention of expires_in == -1 for view-once).
@@ -365,7 +358,12 @@ impl App {
         }
 
         // Update the in-memory unread count for this conversation.
-        if let Some(conv) = self.state.conversations.iter_mut().find(|c| c.thread_id == Some(thread_id)) {
+        if let Some(conv) = self
+            .state
+            .conversations
+            .iter_mut()
+            .find(|c| c.thread_id == Some(thread_id))
+        {
             conv.unread_count = 0;
         }
 
@@ -375,7 +373,10 @@ impl App {
 
     /// Load older messages for the current thread (pagination).
     fn load_older_messages(&mut self) {
-        let (thread_id, oldest_ts) = match (self.state.active_thread_id, self.state.oldest_loaded_timestamp) {
+        let (thread_id, oldest_ts) = match (
+            self.state.active_thread_id,
+            self.state.oldest_loaded_timestamp,
+        ) {
             (Some(tid), Some(ts)) => (tid, ts),
             _ => return,
         };
@@ -451,8 +452,7 @@ impl App {
                 .clean_stale_typing_indicators(std::time::Duration::from_secs(5));
 
             // View: render UI from state
-            self.terminal
-                .draw(|frame| ui::render(frame, &self.state))?;
+            self.terminal.draw(|frame| ui::render(frame, &self.state))?;
 
             // Read the next terminal event using spawn_blocking.
             let term_event_future = tokio::task::spawn_blocking(crossterm_event::read);
@@ -534,9 +534,12 @@ impl App {
                 }
 
                 // Update sidebar preview.
-                if let Some(conv) = self.state.conversations.iter_mut().find(|c| {
-                    c.thread_id == Some(thread_id)
-                }) {
+                if let Some(conv) = self
+                    .state
+                    .conversations
+                    .iter_mut()
+                    .find(|c| c.thread_id == Some(thread_id))
+                {
                     conv.last_message = message.body.clone();
                     conv.last_timestamp = message.timestamp.clone();
                     conv.last_timestamp_millis = Some(message.timestamp_millis);
@@ -552,9 +555,7 @@ impl App {
                 is_typing,
             } => {
                 if is_typing {
-                    self.state
-                        .typing_indicators
-                        .insert(sender, Instant::now());
+                    self.state.typing_indicators.insert(sender, Instant::now());
                 } else {
                     self.state.typing_indicators.remove(&sender);
                 }
@@ -572,13 +573,14 @@ impl App {
             } => {
                 // Mark messages as read in the active chat.
                 if self.state.active_thread_id == Some(thread_id)
-                    && let Some(chat) = &mut self.state.active_chat {
-                        for msg in &mut chat.messages {
-                            if msg.is_outgoing {
-                                msg.is_read = true;
-                            }
+                    && let Some(chat) = &mut self.state.active_chat
+                {
+                    for msg in &mut chat.messages {
+                        if msg.is_outgoing {
+                            msg.is_read = true;
                         }
                     }
+                }
             }
             AppEvent::StorageSyncComplete => {
                 tracing::info!("storage sync complete, reloading conversations");
@@ -628,9 +630,10 @@ impl App {
                         // Persist edit to database.
                         if let Some(db) = &self.database
                             && edit_ctx.message_id > 0
-                                && let Err(e) = db.update_message_body(edit_ctx.message_id, &new_body) {
-                                    tracing::error!(%e, "failed to update message in store");
-                                }
+                            && let Err(e) = db.update_message_body(edit_ctx.message_id, &new_body)
+                        {
+                            tracing::error!(%e, "failed to update message in store");
+                        }
                         self.state.show_notification(
                             "Message edited".to_string(),
                             crate::state::app_state::NotificationLevel::Info,
@@ -678,30 +681,31 @@ impl App {
 
                     // Persist to database if available.
                     if let (Some(db), Some(tid)) = (&self.database, thread_id)
-                        && (!body.trim().is_empty() || attachments_json.is_some()) {
-                            let ts = std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .unwrap_or_default()
-                                .as_millis() as i64;
+                        && (!body.trim().is_empty() || attachments_json.is_some())
+                    {
+                        let ts = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_millis() as i64;
 
-                            if let Err(e) = db.insert_message(
-                                tid,
-                                None, // sender_id None = outgoing
-                                ts,
-                                None,
-                                Some(&body),
-                                signal_rs_store::models::message::MessageType::Normal,
-                                quote_id,
-                                None,
-                                attachments_json.as_deref(),
-                            ) {
-                                tracing::error!(%e, "failed to insert message into store");
-                            }
-
-                            if let Err(e) = db.update_thread_on_message(tid, ts, false) {
-                                tracing::error!(%e, "failed to update thread timestamp");
-                            }
+                        if let Err(e) = db.insert_message(
+                            tid,
+                            None, // sender_id None = outgoing
+                            ts,
+                            None,
+                            Some(&body),
+                            signal_rs_store::models::message::MessageType::Normal,
+                            quote_id,
+                            None,
+                            attachments_json.as_deref(),
+                        ) {
+                            tracing::error!(%e, "failed to insert message into store");
                         }
+
+                        if let Err(e) = db.update_thread_on_message(tid, ts, false) {
+                            tracing::error!(%e, "failed to update thread timestamp");
+                        }
+                    }
 
                     // Send via the manager channel for actual network transmission.
                     if let Some(ref tx) = self.send_tx
@@ -762,9 +766,10 @@ impl App {
                 self.state.toggle_pin_conversation();
                 if let Some(conv) = self.state.conversations.get(self.state.selected_index)
                     && let (Some(db), Some(tid)) = (&self.database, conv.thread_id)
-                        && let Err(e) = db.set_thread_pinned(tid, conv.is_pinned) {
-                            tracing::error!(%e, "failed to persist pin state");
-                        }
+                    && let Err(e) = db.set_thread_pinned(tid, conv.is_pinned)
+                {
+                    tracing::error!(%e, "failed to persist pin state");
+                }
             }
             Action::ArchiveConversation => {
                 // Show confirmation before archiving.
@@ -842,20 +847,18 @@ impl App {
             Action::CancelReply => {
                 self.state.clear_reply();
             }
-            Action::PasteFromClipboard => {
-                match arboard::Clipboard::new() {
-                    Ok(mut clipboard) => {
-                        if let Ok(text) = clipboard.get_text() {
-                            for c in text.chars() {
-                                self.state.insert_char_at_cursor(c);
-                            }
+            Action::PasteFromClipboard => match arboard::Clipboard::new() {
+                Ok(mut clipboard) => {
+                    if let Ok(text) = clipboard.get_text() {
+                        for c in text.chars() {
+                            self.state.insert_char_at_cursor(c);
                         }
                     }
-                    Err(e) => {
-                        tracing::error!(%e, "failed to access clipboard for paste");
-                    }
                 }
-            }
+                Err(e) => {
+                    tracing::error!(%e, "failed to access clipboard for paste");
+                }
+            },
             Action::RefreshConversations => {
                 self.load_conversations_from_store();
                 self.state.show_notification(
@@ -920,11 +923,7 @@ impl App {
                 }
             }
             Action::FilePickerSelect => {
-                let selected = self
-                    .state
-                    .file_picker
-                    .as_mut()
-                    .and_then(|fp| fp.select());
+                let selected = self.state.file_picker.as_mut().and_then(|fp| fp.select());
                 if let Some(path) = selected {
                     let name = path
                         .file_name()
@@ -1004,14 +1003,15 @@ impl App {
                     let idx = self.state.selected_message_index;
                     if let Some(msg) = chat.messages.get(idx)
                         && msg.view_once
-                            && let Some(db_id) = msg.db_id
-                                && !self.state.viewed_once_messages.contains(&db_id) {
-                                    self.state.viewed_once_messages.insert(db_id);
-                                    self.state.show_notification(
-                                        "View-once message viewed".to_string(),
-                                        crate::state::app_state::NotificationLevel::Info,
-                                    );
-                                }
+                        && let Some(db_id) = msg.db_id
+                        && !self.state.viewed_once_messages.contains(&db_id)
+                    {
+                        self.state.viewed_once_messages.insert(db_id);
+                        self.state.show_notification(
+                            "View-once message viewed".to_string(),
+                            crate::state::app_state::NotificationLevel::Info,
+                        );
+                    }
                 }
             }
             // -- Chat mode switching --
@@ -1057,7 +1057,10 @@ impl App {
                         }
                         CommandId::Edit => {
                             let idx = self.state.selected_message_index;
-                            let is_own = self.state.active_chat.as_ref()
+                            let is_own = self
+                                .state
+                                .active_chat
+                                .as_ref()
                                 .and_then(|chat| chat.messages.get(idx))
                                 .map(|m| m.is_outgoing)
                                 .unwrap_or(false);
@@ -1136,9 +1139,10 @@ impl App {
                     let conv = &self.state.conversations[idx];
                     // Persist archive to database.
                     if let (Some(db), Some(tid)) = (&self.database, conv.thread_id)
-                        && let Err(e) = db.set_thread_archived(tid, true) {
-                            tracing::error!(%e, "failed to persist archive state");
-                        }
+                        && let Err(e) = db.set_thread_archived(tid, true)
+                    {
+                        tracing::error!(%e, "failed to persist archive state");
+                    }
                     self.state.conversations.remove(idx);
                     if self.state.selected_index > 0
                         && self.state.selected_index >= self.state.conversations.len()
@@ -1154,24 +1158,25 @@ impl App {
             }
             ConfirmAction::DeleteMessage(idx) => {
                 if let Some(chat) = &mut self.state.active_chat
-                    && idx < chat.messages.len() {
-                        let msg = &chat.messages[idx];
-                        if let (Some(db), Some(db_id)) = (&self.database, msg.db_id)
-                            && let Err(e) = db.delete_message(db_id) {
-                                tracing::error!(%e, "failed to delete message from store");
-                            }
-                        chat.messages.remove(idx);
-                        if self.state.selected_message_index > 0
-                            && self.state.selected_message_index >= chat.messages.len()
-                        {
-                            self.state.selected_message_index =
-                                chat.messages.len().saturating_sub(1);
-                        }
-                        self.state.show_notification(
-                            "Message deleted".to_string(),
-                            crate::state::app_state::NotificationLevel::Info,
-                        );
+                    && idx < chat.messages.len()
+                {
+                    let msg = &chat.messages[idx];
+                    if let (Some(db), Some(db_id)) = (&self.database, msg.db_id)
+                        && let Err(e) = db.delete_message(db_id)
+                    {
+                        tracing::error!(%e, "failed to delete message from store");
                     }
+                    chat.messages.remove(idx);
+                    if self.state.selected_message_index > 0
+                        && self.state.selected_message_index >= chat.messages.len()
+                    {
+                        self.state.selected_message_index = chat.messages.len().saturating_sub(1);
+                    }
+                    self.state.show_notification(
+                        "Message deleted".to_string(),
+                        crate::state::app_state::NotificationLevel::Info,
+                    );
+                }
             }
         }
     }
@@ -1197,51 +1202,50 @@ impl App {
 
             // Full-text message search from database.
             if let Some(db) = &self.database
-                && query.len() >= 2 {
-                    match db.search_messages(&query) {
-                        Ok(messages) => {
-                            for msg in messages.iter().take(20) {
-                                // Find the conversation name for this thread.
-                                let conv_name = self
-                                    .state
-                                    .conversations
-                                    .iter()
-                                    .find(|c| c.thread_id == Some(msg.thread_id))
-                                    .map(|c| c.name.clone())
-                                    .unwrap_or_else(|| format!("Thread #{}", msg.thread_id));
+                && query.len() >= 2
+            {
+                match db.search_messages(&query) {
+                    Ok(messages) => {
+                        for msg in messages.iter().take(20) {
+                            // Find the conversation name for this thread.
+                            let conv_name = self
+                                .state
+                                .conversations
+                                .iter()
+                                .find(|c| c.thread_id == Some(msg.thread_id))
+                                .map(|c| c.name.clone())
+                                .unwrap_or_else(|| format!("Thread #{}", msg.thread_id));
 
-                                let sender = if msg.sender_id.is_some() {
-                                    msg.sender_id
-                                        .and_then(|sid| {
-                                            db.get_recipient_by_id(sid).ok().flatten()
-                                        })
-                                        .map(|r| r.display_name())
-                                        .unwrap_or_else(|| "Unknown".to_string())
-                                } else {
-                                    "You".to_string()
-                                };
+                            let sender = if msg.sender_id.is_some() {
+                                msg.sender_id
+                                    .and_then(|sid| db.get_recipient_by_id(sid).ok().flatten())
+                                    .map(|r| r.display_name())
+                                    .unwrap_or_else(|| "Unknown".to_string())
+                            } else {
+                                "You".to_string()
+                            };
 
-                                let body = msg.body.clone().unwrap_or_default();
-                                let preview = if body.len() > 60 {
-                                    format!("{}...", &body[..57])
-                                } else {
-                                    body
-                                };
+                            let body = msg.body.clone().unwrap_or_default();
+                            let preview = if body.len() > 60 {
+                                format!("{}...", &body[..57])
+                            } else {
+                                body
+                            };
 
-                                results.push(SearchResult::Message {
-                                    thread_id: msg.thread_id,
-                                    message_id: msg.id,
-                                    conversation_name: conv_name,
-                                    sender,
-                                    body_preview: preview,
-                                });
-                            }
-                        }
-                        Err(e) => {
-                            tracing::error!(%e, "message search failed");
+                            results.push(SearchResult::Message {
+                                thread_id: msg.thread_id,
+                                message_id: msg.id,
+                                conversation_name: conv_name,
+                                sender,
+                                body_preview: preview,
+                            });
                         }
                     }
+                    Err(e) => {
+                        tracing::error!(%e, "message search failed");
+                    }
                 }
+            }
         }
 
         self.state.search_results = results;
@@ -1293,10 +1297,10 @@ impl App {
                             .messages
                             .iter()
                             .position(|m| m.db_id == Some(message_id))
-                        {
-                            self.state.message_scroll_offset = pos;
-                            self.state.selected_message_index = pos;
-                        }
+                    {
+                        self.state.message_scroll_offset = pos;
+                        self.state.selected_message_index = pos;
+                    }
                 }
             }
         }
@@ -1327,10 +1331,7 @@ fn format_timestamp(ts_millis: i64) -> String {
                 // Simple day name approximation based on days ago
                 let day_names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
                 // Just show "N days ago" as a simpler fallback
-                let now_secs = now
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_secs();
+                let now_secs = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
                 let day_of_week = ((now_secs / 86400 + 4) % 7) as usize; // Thursday = epoch day
                 let target_day = (day_of_week + 7 - (days as usize % 7)) % 7;
                 day_names[target_day].to_string()

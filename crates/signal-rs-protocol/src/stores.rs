@@ -46,10 +46,8 @@ pub trait IdentityKeyStore {
     ) -> Result<bool, ProtocolError>;
 
     /// Retrieve the stored identity key for a remote address, if any.
-    fn get_identity(
-        &self,
-        address: &ProtocolAddress,
-    ) -> Result<Option<IdentityKey>, ProtocolError>;
+    fn get_identity(&self, address: &ProtocolAddress)
+    -> Result<Option<IdentityKey>, ProtocolError>;
 }
 
 // ---------------------------------------------------------------------------
@@ -75,10 +73,7 @@ pub trait PreKeyStore {
 /// Persistence for signed pre-keys.
 pub trait SignedPreKeyStore {
     /// Load a signed pre-key by its ID.
-    fn get_signed_pre_key(
-        &self,
-        id: SignedPreKeyId,
-    ) -> Result<SignedPreKeyRecord, ProtocolError>;
+    fn get_signed_pre_key(&self, id: SignedPreKeyId) -> Result<SignedPreKeyRecord, ProtocolError>;
 
     /// Save a signed pre-key.
     fn save_signed_pre_key(
@@ -95,10 +90,7 @@ pub trait SignedPreKeyStore {
 /// Persistence for Kyber (post-quantum) pre-keys.
 pub trait KyberPreKeyStore {
     /// Load a Kyber pre-key by its ID.
-    fn get_kyber_pre_key(
-        &self,
-        id: KyberPreKeyId,
-    ) -> Result<KyberPreKeyRecord, ProtocolError>;
+    fn get_kyber_pre_key(&self, id: KyberPreKeyId) -> Result<KyberPreKeyRecord, ProtocolError>;
 
     /// Save a Kyber pre-key.
     fn save_kyber_pre_key(

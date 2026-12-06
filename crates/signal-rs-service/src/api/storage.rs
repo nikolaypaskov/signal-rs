@@ -25,7 +25,6 @@ use signal_rs_protos::ReadOperation;
 use crate::error::{Result, ServiceError};
 use crate::net::http::HttpClient;
 
-
 /// The storage manifest version.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -65,7 +64,11 @@ impl<'a> StorageApi<'a> {
     /// Create a new storage API client with storage-specific credentials.
     pub fn new(http: &'a HttpClient, credentials: StorageServiceCredentials) -> Self {
         let base_url = http.config().storage_url.clone();
-        Self { http, base_url, credentials }
+        Self {
+            http,
+            base_url,
+            credentials,
+        }
     }
 
     /// Build a full URL for a storage service path.
@@ -76,7 +79,10 @@ impl<'a> StorageApi<'a> {
     /// Build the Basic auth header value for storage service requests.
     fn auth_header(&self) -> String {
         use base64::engine::general_purpose::STANDARD;
-        let encoded = STANDARD.encode(format!("{}:{}", self.credentials.username, self.credentials.password));
+        let encoded = STANDARD.encode(format!(
+            "{}:{}",
+            self.credentials.username, self.credentials.password
+        ));
         format!("Basic {encoded}")
     }
 
@@ -87,10 +93,10 @@ impl<'a> StorageApi<'a> {
     /// Returns the raw protobuf-encoded StorageManifest.
     pub async fn get_manifest(&self) -> Result<Vec<u8>> {
         debug!("fetching storage manifest");
-        let bytes = self.http.get_abs_with_auth(
-            &self.url("/v1/storage/manifest"),
-            &self.auth_header(),
-        ).await?;
+        let bytes = self
+            .http
+            .get_abs_with_auth(&self.url("/v1/storage/manifest"), &self.auth_header())
+            .await?;
         Ok(bytes.to_vec())
     }
 
@@ -106,7 +112,11 @@ impl<'a> StorageApi<'a> {
             version = current_version,
             "fetching storage manifest if different"
         );
-        match self.http.get_abs_with_auth(&self.url(&path), &self.auth_header()).await {
+        match self
+            .http
+            .get_abs_with_auth(&self.url(&path), &self.auth_header())
+            .await
+        {
             Ok(bytes) => Ok(Some(bytes.to_vec())),
             Err(ServiceError::NotFound) => Ok(None),
             Err(e) => Err(e),
@@ -140,7 +150,11 @@ impl<'a> StorageApi<'a> {
             read_key: keys.to_vec(),
         };
         let body = read_op.encode_to_vec();
-        debug!(count = keys.len(), body_len = body.len(), "reading storage records");
+        debug!(
+            count = keys.len(),
+            body_len = body.len(),
+            "reading storage records"
+        );
 
         let response_bytes = self
             .http
@@ -161,11 +175,13 @@ impl<'a> StorageApi<'a> {
     /// The body is a protobuf-encoded WriteOperation.
     pub async fn write_records(&self, write_op: &[u8]) -> Result<()> {
         debug!(body_len = write_op.len(), "writing storage records");
-        self.http.put_abs_protobuf_with_auth(
-            &self.url("/v1/storage"),
-            Bytes::copy_from_slice(write_op),
-            &self.auth_header(),
-        ).await?;
+        self.http
+            .put_abs_protobuf_with_auth(
+                &self.url("/v1/storage"),
+                Bytes::copy_from_slice(write_op),
+                &self.auth_header(),
+            )
+            .await?;
         Ok(())
     }
 
@@ -174,7 +190,9 @@ impl<'a> StorageApi<'a> {
     /// DELETE /v1/storage
     pub async fn delete_records(&self) -> Result<()> {
         debug!("deleting all storage records");
-        self.http.delete_abs_with_auth(&self.url("/v1/storage"), &self.auth_header()).await
+        self.http
+            .delete_abs_with_auth(&self.url("/v1/storage"), &self.auth_header())
+            .await
     }
 
     /// Reset the storage service (delete all records and manifest).
@@ -184,6 +202,8 @@ impl<'a> StorageApi<'a> {
     /// This is used when re-initializing storage from scratch.
     pub async fn reset_storage(&self) -> Result<()> {
         debug!("resetting storage service");
-        self.http.delete_abs_with_auth(&self.url("/v1/storage"), &self.auth_header()).await
+        self.http
+            .delete_abs_with_auth(&self.url("/v1/storage"), &self.auth_header())
+            .await
     }
 }

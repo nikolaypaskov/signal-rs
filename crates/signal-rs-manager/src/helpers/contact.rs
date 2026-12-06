@@ -24,30 +24,24 @@ impl ContactHelper {
     }
 
     /// Resolve a RecipientIdentifier to a store recipient, returning its row id.
-    fn resolve_recipient_id(
-        db: &Database,
-        recipient: &RecipientIdentifier,
-    ) -> Result<i64> {
+    fn resolve_recipient_id(db: &Database, recipient: &RecipientIdentifier) -> Result<i64> {
         match recipient {
             RecipientIdentifier::Uuid(uuid) => {
-                let r = db.get_recipient_by_aci(&uuid.to_string())?
-                    .ok_or_else(|| ManagerError::Other(format!(
-                        "recipient not found for UUID {uuid}"
-                    )))?;
+                let r = db.get_recipient_by_aci(&uuid.to_string())?.ok_or_else(|| {
+                    ManagerError::Other(format!("recipient not found for UUID {uuid}"))
+                })?;
                 Ok(r.id)
             }
             RecipientIdentifier::PhoneNumber(number) => {
-                let r = db.get_recipient_by_number(number)?
-                    .ok_or_else(|| ManagerError::Other(format!(
-                        "recipient not found for number {number}"
-                    )))?;
+                let r = db.get_recipient_by_number(number)?.ok_or_else(|| {
+                    ManagerError::Other(format!("recipient not found for number {number}"))
+                })?;
                 Ok(r.id)
             }
             RecipientIdentifier::Username(username) => {
-                let r = db.get_recipient_by_username(username)?
-                    .ok_or_else(|| ManagerError::Other(format!(
-                        "recipient not found for username {username}"
-                    )))?;
+                let r = db.get_recipient_by_username(username)?.ok_or_else(|| {
+                    ManagerError::Other(format!("recipient not found for username {username}"))
+                })?;
                 Ok(r.id)
             }
         }
@@ -64,7 +58,8 @@ impl ContactHelper {
         debug!(%recipient, given_name, ?family_name, "setting contact name");
 
         let recipient_id = Self::resolve_recipient_id(db, recipient)?;
-        let mut r = db.get_recipient_by_id(recipient_id)?
+        let mut r = db
+            .get_recipient_by_id(recipient_id)?
             .ok_or_else(|| ManagerError::Other("recipient not found".into()))?;
 
         r.given_name = Some(given_name.to_string());
@@ -110,7 +105,11 @@ impl ContactHelper {
         debug!(%recipient, seconds, "setting expiration timer");
 
         let recipient_id = Self::resolve_recipient_id(db, recipient)?;
-        let timer = if seconds == 0 { None } else { Some(seconds as i64) };
+        let timer = if seconds == 0 {
+            None
+        } else {
+            Some(seconds as i64)
+        };
         db.set_recipient_expiration(recipient_id, timer)?;
 
         info!(%recipient, seconds, "expiration timer updated");

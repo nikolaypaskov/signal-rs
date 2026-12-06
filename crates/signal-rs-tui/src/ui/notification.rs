@@ -1,14 +1,14 @@
 use ratatui::{
+    Frame,
     layout::Rect,
     style::Style,
     text::{Line, Span},
     widgets::{Block, BorderType, Borders, Clear, Paragraph},
-    Frame,
 };
 
 use super::theme;
-use crate::state::app_state::NotificationLevel;
 use crate::state::AppState;
+use crate::state::app_state::NotificationLevel;
 
 /// Render a notification toast overlay in the bottom-right corner.
 pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {

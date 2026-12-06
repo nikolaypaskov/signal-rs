@@ -12,7 +12,10 @@ use base64::Engine;
 use prost::Message;
 use tracing::{debug, info, warn};
 
-use signal_rs_protocol::stores::{IdentityKeyStore, KyberPreKeyStore, PreKeyStore, SenderKeyStore, SessionStore, SignedPreKeyStore};
+use signal_rs_protocol::stores::{
+    IdentityKeyStore, KyberPreKeyStore, PreKeyStore, SenderKeyStore, SessionStore,
+    SignedPreKeyStore,
+};
 use signal_rs_protocol::{DeviceId, ProtocolAddress};
 
 use crate::api::keys::KeysApi;
@@ -47,14 +50,33 @@ const MAX_TRANSIENT_RETRIES: u32 = 3;
 const BACKOFF_BASE: Duration = Duration::from_secs(1);
 
 /// Encrypts and sends messages to Signal recipients.
-pub struct MessageSender<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + PreKeyStore + KyberPreKeyStore + Send + Sync> {
+pub struct MessageSender<
+    S: SessionStore
+        + IdentityKeyStore
+        + SenderKeyStore
+        + SignedPreKeyStore
+        + PreKeyStore
+        + KyberPreKeyStore
+        + Send
+        + Sync,
+> {
     /// The connection manager.
     connection: ConnectionManager,
     /// The cipher for encrypting messages.
     cipher: SignalCipher<S>,
 }
 
-impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + PreKeyStore + KyberPreKeyStore + Send + Sync> MessageSender<S> {
+impl<
+    S: SessionStore
+        + IdentityKeyStore
+        + SenderKeyStore
+        + SignedPreKeyStore
+        + PreKeyStore
+        + KyberPreKeyStore
+        + Send
+        + Sync,
+> MessageSender<S>
+{
     /// Create a new message sender.
     pub fn new(connection: ConnectionManager, store: S) -> Self {
         Self {
@@ -565,8 +587,7 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
             .await
         {
             Ok((_identity_key, bundles)) => {
-                let device_ids: Vec<DeviceId> =
-                    bundles.iter().map(|b| b.device_id).collect();
+                let device_ids: Vec<DeviceId> = bundles.iter().map(|b| b.device_id).collect();
                 debug!(
                     service_id = %service_id,
                     devices = ?device_ids,

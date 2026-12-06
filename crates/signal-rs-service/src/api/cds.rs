@@ -21,8 +21,8 @@
 //! Attestation verification ensures the enclave's public key is genuine
 //! (i.e., the enclave is running the expected code identified by MREnclave).
 
-use futures::stream::StreamExt;
 use futures::SinkExt;
+use futures::stream::StreamExt;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
@@ -189,9 +189,9 @@ impl<'a> CdsApi<'a> {
         token: Option<&[u8]>,
     ) -> Result<(Vec<CdsiLookupResult>, CdsiToken)> {
         use base64::Engine as _;
+        use tokio_tungstenite::tungstenite::Message;
         use tokio_tungstenite::tungstenite::client::IntoClientRequest;
         use tokio_tungstenite::tungstenite::http::HeaderValue;
-        use tokio_tungstenite::tungstenite::Message;
 
         // Build the WebSocket request with Basic auth
         let mut request = ws_url
@@ -249,24 +249,21 @@ impl<'a> CdsApi<'a> {
         // Step 3: Perform the Noise_NK handshake.
         // NK means: the initiator (us) does not have a static key,
         // the responder (enclave) has a known static key.
-        let mut noise = snow::Builder::new(
-            NOISE_PATTERN
-                .parse()
-                .map_err(|e| ServiceError::InvalidResponse(format!("invalid Noise pattern: {e}")))?,
-        )
-        .remote_public_key(&enclave_public_key)
-        .build_initiator()
-        .map_err(|e| {
-            ServiceError::InvalidResponse(format!("failed to build Noise initiator: {e}"))
-        })?;
+        let mut noise =
+            snow::Builder::new(NOISE_PATTERN.parse().map_err(|e| {
+                ServiceError::InvalidResponse(format!("invalid Noise pattern: {e}"))
+            })?)
+            .remote_public_key(&enclave_public_key)
+            .build_initiator()
+            .map_err(|e| {
+                ServiceError::InvalidResponse(format!("failed to build Noise initiator: {e}"))
+            })?;
 
         // Send the Noise handshake initiation message (-> e, es)
         let mut handshake_msg = vec![0u8; 96]; // Noise NK first message: ephemeral key + payload
-        let len = noise
-            .write_message(&[], &mut handshake_msg)
-            .map_err(|e| {
-                ServiceError::InvalidResponse(format!("Noise handshake write failed: {e}"))
-            })?;
+        let len = noise.write_message(&[], &mut handshake_msg).map_err(|e| {
+            ServiceError::InvalidResponse(format!("Noise handshake write failed: {e}"))
+        })?;
         handshake_msg.truncate(len);
 
         ws_stream
@@ -343,13 +340,9 @@ impl<'a> CdsApi<'a> {
             match ws_stream.next().await {
                 Some(Ok(Message::Binary(data))) => {
                     let mut decrypted = vec![0u8; data.len()];
-                    let dec_len = transport
-                        .read_message(&data, &mut decrypted)
-                        .map_err(|e| {
-                            ServiceError::InvalidResponse(format!(
-                                "failed to decrypt response: {e}"
-                            ))
-                        })?;
+                    let dec_len = transport.read_message(&data, &mut decrypted).map_err(|e| {
+                        ServiceError::InvalidResponse(format!("failed to decrypt response: {e}"))
+                    })?;
                     decrypted.truncate(dec_len);
                     response_data.extend_from_slice(&decrypted);
                 }
@@ -372,10 +365,7 @@ impl<'a> CdsApi<'a> {
             }
         }
 
-        debug!(
-            response_len = response_data.len(),
-            "received CDSI response"
-        );
+        debug!(response_len = response_data.len(), "received CDSI response");
 
         // Step 6: Parse the decrypted response.
         let (results, response_token) = parse_cdsi_response(&response_data, new_e164s)?;
@@ -386,7 +376,12 @@ impl<'a> CdsApi<'a> {
             "CDSI lookup complete"
         );
 
-        Ok((results, CdsiToken { data: response_token }))
+        Ok((
+            results,
+            CdsiToken {
+                data: response_token,
+            },
+        ))
     }
 
     /// Look up phone numbers, returning only the successfully resolved ones.
@@ -504,12 +499,13 @@ fn try_extract_key_from_protobuf(data: &[u8]) -> Option<[u8; 32]> {
     }
 
     if let Some(evidence) = evidence
-        && evidence.len() >= 32 {
-            let key_offset = evidence.len() - 32;
-            let mut key = [0u8; 32];
-            key.copy_from_slice(&evidence[key_offset..]);
-            return Some(key);
-        }
+        && evidence.len() >= 32
+    {
+        let key_offset = evidence.len() - 32;
+        let mut key = [0u8; 32];
+        key.copy_from_slice(&evidence[key_offset..]);
+        return Some(key);
+    }
 
     None
 }

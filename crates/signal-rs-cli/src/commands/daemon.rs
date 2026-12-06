@@ -94,7 +94,9 @@ pub async fn execute(args: DaemonArgs) -> Result<()> {
                 }
             } else {
                 let sender = msg.sender.as_deref().unwrap_or("unknown");
-                let group_prefix = msg.group_id.as_ref()
+                let group_prefix = msg
+                    .group_id
+                    .as_ref()
                     .map(|g| format!("[group:{g}] "))
                     .unwrap_or_default();
                 let text = msg.text.as_deref().unwrap_or("");
@@ -102,31 +104,32 @@ pub async fn execute(args: DaemonArgs) -> Result<()> {
                 println!("{line}");
 
                 // Forward JSON version to socket clients even in non-JSON mode
-                if has_socket_clients
-                    && let Ok(json) = serde_json::to_string(msg) {
-                        let _ = broadcast_tx.send(json);
-                    }
+                if has_socket_clients && let Ok(json) = serde_json::to_string(msg) {
+                    let _ = broadcast_tx.send(json);
+                }
             }
 
             // Send read receipts if enabled
-            if send_receipts
-                && let Some(ref sender_aci) = msg.sender {
-                    if let Ok(uuid) = uuid::Uuid::parse_str(sender_aci) {
-                        let recipient = signal_rs_manager::types::RecipientIdentifier::Uuid(uuid);
-                        if let Err(e) = manager.send_read_receipt(&recipient, &[msg.timestamp]).await {
-                            tracing::warn!(
-                                timestamp = msg.timestamp,
-                                error = %e,
-                                "failed to send read receipt (non-fatal)"
-                            );
-                        }
-                    } else {
-                        tracing::debug!(
-                            sender = %sender_aci,
-                            "cannot send read receipt: sender is not a valid UUID"
+            if send_receipts && let Some(ref sender_aci) = msg.sender {
+                if let Ok(uuid) = uuid::Uuid::parse_str(sender_aci) {
+                    let recipient = signal_rs_manager::types::RecipientIdentifier::Uuid(uuid);
+                    if let Err(e) = manager
+                        .send_read_receipt(&recipient, &[msg.timestamp])
+                        .await
+                    {
+                        tracing::warn!(
+                            timestamp = msg.timestamp,
+                            error = %e,
+                            "failed to send read receipt (non-fatal)"
                         );
                     }
+                } else {
+                    tracing::debug!(
+                        sender = %sender_aci,
+                        "cannot send read receipt: sender is not a valid UUID"
+                    );
                 }
+            }
         }
     }
 }

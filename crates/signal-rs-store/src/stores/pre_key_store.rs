@@ -76,20 +76,33 @@ impl Database {
         id: PreKeyId,
         record: &PreKeyRecord,
     ) -> crate::error::Result<()> {
-        debug!(account_id_type, key_id = id.0, "saving pre-key for account type");
+        debug!(
+            account_id_type,
+            key_id = id.0,
+            "saving pre-key for account type"
+        );
         self.conn().execute(
             "INSERT INTO pre_key (account_id_type, key_id, public_key, private_key)
              VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(account_id_type, key_id) DO UPDATE SET
                  public_key = excluded.public_key,
                  private_key = excluded.private_key",
-            rusqlite::params![account_id_type, id.0 as i64, record.public_key, record.private_key],
+            rusqlite::params![
+                account_id_type,
+                id.0 as i64,
+                record.public_key,
+                record.private_key
+            ],
         )?;
         Ok(())
     }
 
     /// Mark a pre-key as stale.
-    pub fn mark_pre_key_stale(&self, account_id_type: i64, id: PreKeyId) -> crate::error::Result<()> {
+    pub fn mark_pre_key_stale(
+        &self,
+        account_id_type: i64,
+        id: PreKeyId,
+    ) -> crate::error::Result<()> {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()

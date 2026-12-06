@@ -12,13 +12,13 @@
 //! Network-facing methods are implemented using HTTP REST and WebSocket
 //! connections to the Signal servers.
 
-pub mod config;
-pub mod error;
-pub mod credentials;
-pub mod net;
 pub mod api;
-pub mod pipe;
-pub mod content;
-pub mod groups;
 pub mod attachment;
+pub mod config;
+pub mod content;
+pub mod credentials;
+pub mod error;
+pub mod groups;
+pub mod net;
+pub mod pipe;
 pub mod profile;

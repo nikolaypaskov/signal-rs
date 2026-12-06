@@ -24,14 +24,12 @@ pub enum ServiceEnvironment {
 /// This identifies the specific enclave binary that the CDSI service is running.
 /// The client verifies this during attestation to ensure it is talking to the
 /// expected enclave code.
-pub const CDSI_MRENCLAVE: &str =
-    "0f6fd79cdfdaa5b2e6337f534d3baf999318b0c462a7ac1f41297a3e4b424a57";
+pub const CDSI_MRENCLAVE: &str = "0f6fd79cdfdaa5b2e6337f534d3baf999318b0c462a7ac1f41297a3e4b424a57";
 
 /// SVR2 enclave MREnclave value (from signal-cli LiveConfig.java).
 ///
 /// Identifies the SVR2 enclave binary for secure value recovery attestation.
-pub const SVR2_MRENCLAVE: &str =
-    "29cd63c87bea751e3bfd0fbd401279192e2e5c99948b4ee9437eafc4968355fb";
+pub const SVR2_MRENCLAVE: &str = "29cd63c87bea751e3bfd0fbd401279192e2e5c99948b4ee9437eafc4968355fb";
 
 /// Configuration for connecting to a Signal service instance.
 ///
@@ -216,9 +214,10 @@ impl ServiceConfig {
     /// `~/.config/signal-rs/config.toml`. Then applies environment variable
     /// overrides on top.
     pub fn load() -> Self {
-        let file_path = std::env::var("SIGNAL_RS_CONFIG").ok().map(std::path::PathBuf::from).or_else(|| {
-            dirs_config_path()
-        });
+        let file_path = std::env::var("SIGNAL_RS_CONFIG")
+            .ok()
+            .map(std::path::PathBuf::from)
+            .or_else(dirs_config_path);
 
         let mut config = if let Some(path) = file_path {
             match Self::from_toml(&path) {
@@ -284,7 +283,10 @@ impl TomlServiceConfig {
 /// Signal CLI implementations.
 fn dirs_config_path() -> Option<std::path::PathBuf> {
     std::env::var("HOME").ok().map(|home| {
-        Path::new(&home).join(".config").join("signal-rs").join("config.toml")
+        Path::new(&home)
+            .join(".config")
+            .join("signal-rs")
+            .join("config.toml")
     })
 }
 

@@ -10,8 +10,8 @@ pub mod status_bar;
 pub mod theme;
 
 use ratatui::{
-    layout::{Constraint, Direction, Layout},
     Frame,
+    layout::{Constraint, Direction, Layout},
 };
 
 use crate::state::{AppState, NavigationState};

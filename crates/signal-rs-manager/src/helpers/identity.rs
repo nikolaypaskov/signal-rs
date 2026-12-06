@@ -109,9 +109,9 @@ impl IdentityHelper {
         let address = address_uuid.to_string();
         debug!(%address, "checking identity key change");
 
-        let records = db.list_all_identities().map_err(|e| {
-            ManagerError::Other(format!("failed to list identities: {e}"))
-        })?;
+        let records = db
+            .list_all_identities()
+            .map_err(|e| ManagerError::Other(format!("failed to list identities: {e}")))?;
 
         let existing = records.iter().find(|r| r.address == address);
 
@@ -134,9 +134,7 @@ impl IdentityHelper {
                     );
                     db.set_identity_trust_level(&address, TrustLevel::TrustedUnverified)
                         .map_err(|e| {
-                            ManagerError::Other(format!(
-                                "failed to reset trust level: {e}"
-                            ))
+                            ManagerError::Other(format!("failed to reset trust level: {e}"))
                         })?;
                     info!(%address, "trust level reset to TrustedUnverified after key change");
                     Ok(true)
@@ -156,10 +154,10 @@ impl IdentityHelper {
 
         // Retrieve the identity key for this address
         let records = db.list_all_identities()?;
-        let record = records.iter().find(|r| r.address == address)
-            .ok_or_else(|| ManagerError::Other(format!(
-                "no identity key found for {address}"
-            )))?;
+        let record = records
+            .iter()
+            .find(|r| r.address == address)
+            .ok_or_else(|| ManagerError::Other(format!("no identity key found for {address}")))?;
 
         // Compute a numeric safety number from the identity key.
         // The real Signal safety number is computed using the NumericFingerprintGenerator
@@ -176,16 +174,12 @@ impl IdentityHelper {
 fn resolve_address(recipient: &RecipientIdentifier) -> Result<String> {
     match recipient {
         RecipientIdentifier::Uuid(uuid) => Ok(uuid.to_string()),
-        RecipientIdentifier::PhoneNumber(number) => {
-            Err(ManagerError::Other(format!(
-                "cannot resolve phone number {number} to identity address; use UUID instead"
-            )))
-        }
-        RecipientIdentifier::Username(username) => {
-            Err(ManagerError::Other(format!(
-                "cannot resolve username {username} to identity address; use UUID instead"
-            )))
-        }
+        RecipientIdentifier::PhoneNumber(number) => Err(ManagerError::Other(format!(
+            "cannot resolve phone number {number} to identity address; use UUID instead"
+        ))),
+        RecipientIdentifier::Username(username) => Err(ManagerError::Other(format!(
+            "cannot resolve username {username} to identity address; use UUID instead"
+        ))),
     }
 }
 
@@ -212,8 +206,8 @@ fn compute_numeric_safety_number(key_bytes: &[u8]) -> String {
 
     for _chunk_idx in 0..12u8 {
         // Use the current hash as HMAC key, hashing the key bytes + iteration
-        let mut hmac = HmacSha256::new_from_slice(&current_hash)
-            .expect("HMAC init should not fail");
+        let mut hmac =
+            HmacSha256::new_from_slice(&current_hash).expect("HMAC init should not fail");
         hmac.update(key_bytes);
         hmac.update(&[_chunk_idx]);
         current_hash = hmac.finalize().into_bytes().to_vec();
@@ -255,7 +249,10 @@ mod tests {
     fn fingerprint_is_lowercase_hex() {
         let key = [0xAB; 33];
         let fp = compute_fingerprint_from_key(&key);
-        assert!(fp.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert!(
+            fp.chars()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        );
     }
 
     #[test]
@@ -320,7 +317,9 @@ mod tests {
         let helper = IdentityHelper::new();
         let uuid = Uuid::new_v4();
         // No previous key stored: TOFU
-        let result = helper.check_identity_key_change(&db, &uuid, &[0x05; 33]).unwrap();
+        let result = helper
+            .check_identity_key_change(&db, &uuid, &[0x05; 33])
+            .unwrap();
         assert!(!result, "should return false for trust on first use");
     }
 
@@ -332,14 +331,16 @@ mod tests {
         let key_bytes = [0x05; 33];
 
         // Store an identity key
-        use signal_rs_protocol::{ProtocolAddress, ServiceId, DeviceId, IdentityKey};
         use signal_rs_protocol::stores::IdentityKeyStore;
+        use signal_rs_protocol::{DeviceId, IdentityKey, ProtocolAddress, ServiceId};
         let addr = ProtocolAddress::new(ServiceId::aci(uuid), DeviceId(1));
         let ik = IdentityKey::from_bytes(&key_bytes).unwrap();
         db.save_identity(&addr, &ik).unwrap();
 
         // Check with same key -- should return false (no change)
-        let result = helper.check_identity_key_change(&db, &uuid, &key_bytes).unwrap();
+        let result = helper
+            .check_identity_key_change(&db, &uuid, &key_bytes)
+            .unwrap();
         assert!(!result, "should return false when keys match");
     }
 
@@ -350,8 +351,8 @@ mod tests {
         let uuid = Uuid::new_v4();
 
         // Store an identity key
-        use signal_rs_protocol::{ProtocolAddress, ServiceId, DeviceId, IdentityKey};
         use signal_rs_protocol::stores::IdentityKeyStore;
+        use signal_rs_protocol::{DeviceId, IdentityKey, ProtocolAddress, ServiceId};
         let addr = ProtocolAddress::new(ServiceId::aci(uuid), DeviceId(1));
         let old_key = [0x05; 33];
         let ik = IdentityKey::from_bytes(&old_key).unwrap();
@@ -360,7 +361,9 @@ mod tests {
         // Check with a different key -- should return true (key changed)
         let mut new_key = [0x05; 33];
         new_key[1] = 0xFF; // change the key material
-        let result = helper.check_identity_key_change(&db, &uuid, &new_key).unwrap();
+        let result = helper
+            .check_identity_key_change(&db, &uuid, &new_key)
+            .unwrap();
         assert!(result, "should return true when keys differ");
 
         // Verify trust level was reset to TrustedUnverified (i.e. 1)

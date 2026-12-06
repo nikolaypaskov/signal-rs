@@ -15,9 +15,9 @@ pub struct GetAttachmentArgs {
 pub async fn execute(args: GetAttachmentArgs) -> Result<()> {
     let _manager = super::load_manager(None, None, None)?;
 
-    let output_path = args.output.unwrap_or_else(|| {
-        format!("attachment-{}", args.id)
-    });
+    let output_path = args
+        .output
+        .unwrap_or_else(|| format!("attachment-{}", args.id));
 
     eprintln!("Downloading attachment {} to {}...", args.id, output_path);
 

@@ -2,7 +2,7 @@ use color_eyre::Result;
 
 use signal_rs_manager::manager::SignalManager;
 
-use super::{load_manager, GlobalOpts};
+use super::{GlobalOpts, load_manager};
 
 #[derive(clap::Args)]
 pub struct UpdateAccountArgs {
@@ -23,7 +23,11 @@ pub struct UpdateAccountArgs {
 }
 
 pub async fn execute(args: UpdateAccountArgs, global: &GlobalOpts) -> Result<()> {
-    let manager = load_manager(global.account.as_deref(), global.config.as_deref(), global.db_passphrase.as_deref())?;
+    let manager = load_manager(
+        global.account.as_deref(),
+        global.config.as_deref(),
+        global.db_passphrase.as_deref(),
+    )?;
 
     // Update configuration if any config options were provided
     if args.read_receipts.is_some()
@@ -31,7 +35,9 @@ pub async fn execute(args: UpdateAccountArgs, global: &GlobalOpts) -> Result<()>
         || args.unidentified_delivery_indicators.is_some()
         || args.link_previews.is_some()
     {
-        let mut config = manager.get_configuration().await
+        let mut config = manager
+            .get_configuration()
+            .await
             .map_err(|e| color_eyre::eyre::eyre!("failed to get configuration: {e}"))?;
 
         if let Some(v) = args.read_receipts {
@@ -47,14 +53,18 @@ pub async fn execute(args: UpdateAccountArgs, global: &GlobalOpts) -> Result<()>
             config.link_previews = v;
         }
 
-        manager.update_configuration(config).await
+        manager
+            .update_configuration(config)
+            .await
             .map_err(|e| color_eyre::eyre::eyre!("failed to update configuration: {e}"))?;
         eprintln!("Configuration updated.");
     }
 
     // Update account attributes on server
     if args.device_name.is_some() {
-        manager.update_account_attributes().await
+        manager
+            .update_account_attributes()
+            .await
             .map_err(|e| color_eyre::eyre::eyre!("failed to update account attributes: {e}"))?;
         eprintln!("Account attributes updated.");
     }

@@ -54,10 +54,14 @@ impl ProvisioningCipher {
 
     /// Decrypt a `ProvisionEnvelope` into a `ProvisionMessage`.
     pub fn decrypt(&self, envelope: &ProvisionEnvelope) -> Result<ProvisionMessage> {
-        let their_public_key_bytes = envelope.public_key.as_ref()
+        let their_public_key_bytes = envelope
+            .public_key
+            .as_ref()
             .ok_or_else(|| ServiceError::ProvisioningCipher("missing public key".into()))?;
 
-        let body = envelope.body.as_ref()
+        let body = envelope
+            .body
+            .as_ref()
             .ok_or_else(|| ServiceError::ProvisioningCipher("missing body".into()))?;
 
         // Strip 0x05 prefix from their public key
@@ -128,8 +132,9 @@ impl ProvisioningCipher {
 
         // Decode as ProvisionMessage protobuf
         use prost::Message;
-        let provision_message = ProvisionMessage::decode(plaintext)
-            .map_err(|e| ServiceError::ProvisioningCipher(format!("protobuf decode failed: {e}")))?;
+        let provision_message = ProvisionMessage::decode(plaintext).map_err(|e| {
+            ServiceError::ProvisioningCipher(format!("protobuf decode failed: {e}"))
+        })?;
 
         Ok(provision_message)
     }

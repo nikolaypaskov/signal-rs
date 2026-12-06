@@ -46,17 +46,61 @@ pub struct CommandDef {
 
 /// All available slash commands.
 pub const COMMANDS: &[CommandDef] = &[
-    CommandDef { id: CommandId::Reply, name: "reply", description: "Reply to selected message" },
-    CommandDef { id: CommandId::Edit, name: "edit", description: "Edit your last message" },
-    CommandDef { id: CommandId::Delete, name: "delete", description: "Delete selected message" },
-    CommandDef { id: CommandId::Attach, name: "attach", description: "Attach a file" },
-    CommandDef { id: CommandId::Search, name: "search", description: "Search conversations" },
-    CommandDef { id: CommandId::React, name: "react", description: "React with emoji" },
-    CommandDef { id: CommandId::Pin, name: "pin", description: "Pin/unpin conversation" },
-    CommandDef { id: CommandId::Mute, name: "mute", description: "Mute/unmute conversation" },
-    CommandDef { id: CommandId::Settings, name: "settings", description: "Open settings" },
-    CommandDef { id: CommandId::Help, name: "help", description: "Show keyboard shortcuts" },
-    CommandDef { id: CommandId::Quit, name: "quit", description: "Quit application" },
+    CommandDef {
+        id: CommandId::Reply,
+        name: "reply",
+        description: "Reply to selected message",
+    },
+    CommandDef {
+        id: CommandId::Edit,
+        name: "edit",
+        description: "Edit your last message",
+    },
+    CommandDef {
+        id: CommandId::Delete,
+        name: "delete",
+        description: "Delete selected message",
+    },
+    CommandDef {
+        id: CommandId::Attach,
+        name: "attach",
+        description: "Attach a file",
+    },
+    CommandDef {
+        id: CommandId::Search,
+        name: "search",
+        description: "Search conversations",
+    },
+    CommandDef {
+        id: CommandId::React,
+        name: "react",
+        description: "React with emoji",
+    },
+    CommandDef {
+        id: CommandId::Pin,
+        name: "pin",
+        description: "Pin/unpin conversation",
+    },
+    CommandDef {
+        id: CommandId::Mute,
+        name: "mute",
+        description: "Mute/unmute conversation",
+    },
+    CommandDef {
+        id: CommandId::Settings,
+        name: "settings",
+        description: "Open settings",
+    },
+    CommandDef {
+        id: CommandId::Help,
+        name: "help",
+        description: "Show keyboard shortcuts",
+    },
+    CommandDef {
+        id: CommandId::Quit,
+        name: "quit",
+        description: "Quit application",
+    },
 ];
 
 /// State for the command palette popup.
@@ -421,12 +465,8 @@ impl AppState {
     /// Move selection down in the current list.
     pub fn navigate_down(&mut self) {
         let max = match self.navigation {
-            NavigationState::ConversationList => {
-                self.conversations.len().saturating_sub(1)
-            }
-            NavigationState::Search => {
-                self.search_results.len().saturating_sub(1)
-            }
+            NavigationState::ConversationList => self.conversations.len().saturating_sub(1),
+            NavigationState::Search => self.search_results.len().saturating_sub(1),
             NavigationState::Chat => {
                 if let Some(chat) = &self.active_chat {
                     chat.messages.len().saturating_sub(1)
@@ -491,9 +531,10 @@ impl AppState {
             return;
         }
 
-        let reply_preview = self.reply_to.as_ref().map(|r| {
-            format!("{}: {}", r.sender_name, r.preview_text)
-        });
+        let reply_preview = self
+            .reply_to
+            .as_ref()
+            .map(|r| format!("{}: {}", r.sender_name, r.preview_text));
 
         if let Some(chat) = &mut self.active_chat {
             let now_millis = std::time::SystemTime::now()
@@ -608,9 +649,10 @@ impl AppState {
     /// Clear expired notifications.
     pub fn clear_expired_notifications(&mut self) {
         if let Some(n) = &self.notification
-            && Instant::now() >= n.expires_at {
-                self.notification = None;
-            }
+            && Instant::now() >= n.expires_at
+        {
+            self.notification = None;
+        }
     }
 
     // -- Cursor-aware input methods --
@@ -822,16 +864,17 @@ impl AppState {
     pub fn start_edit(&mut self, index: usize) {
         if let Some(chat) = &self.active_chat
             && let Some(msg) = chat.messages.get(index)
-                && msg.is_outgoing {
-                    self.edit_message = Some(EditContext {
-                        message_id: msg.db_id.unwrap_or(0),
-                        message_index: index,
-                        original_text: msg.body.clone(),
-                    });
-                    self.input_buffer = msg.body.clone();
-                    self.cursor_position = self.input_buffer.chars().count();
-                    self.is_input_focused = true;
-                }
+            && msg.is_outgoing
+        {
+            self.edit_message = Some(EditContext {
+                message_id: msg.db_id.unwrap_or(0),
+                message_index: index,
+                original_text: msg.body.clone(),
+            });
+            self.input_buffer = msg.body.clone();
+            self.cursor_position = self.input_buffer.chars().count();
+            self.is_input_focused = true;
+        }
     }
 
     /// Cancel edit mode and restore the original text.
@@ -848,9 +891,10 @@ impl AppState {
             if !new_body.trim().is_empty() && new_body != edit_ctx.original_text {
                 // Update the message in the local chat state.
                 if let Some(chat) = &mut self.active_chat
-                    && let Some(msg) = chat.messages.get_mut(edit_ctx.message_index) {
-                        msg.body = new_body.clone();
-                    }
+                    && let Some(msg) = chat.messages.get_mut(edit_ctx.message_index)
+                {
+                    msg.body = new_body.clone();
+                }
                 self.input_buffer.clear();
                 self.cursor_position = 0;
                 return Some((edit_ctx, new_body));
@@ -921,9 +965,10 @@ impl AppState {
             self.command_palette = CommandPaletteState {
                 active: true,
                 query,
-                selected_index: self.command_palette.selected_index.min(
-                    filtered.len().saturating_sub(1),
-                ),
+                selected_index: self
+                    .command_palette
+                    .selected_index
+                    .min(filtered.len().saturating_sub(1)),
                 filtered,
             };
         } else {

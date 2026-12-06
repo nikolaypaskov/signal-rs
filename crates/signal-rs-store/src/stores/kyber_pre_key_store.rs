@@ -11,10 +11,7 @@ use crate::database::Database;
 const ACCOUNT_ID_TYPE_ACI: i64 = 0;
 
 impl signal_rs_protocol::stores::KyberPreKeyStore for Database {
-    fn get_kyber_pre_key(
-        &self,
-        id: KyberPreKeyId,
-    ) -> Result<KyberPreKeyRecord, ProtocolError> {
+    fn get_kyber_pre_key(&self, id: KyberPreKeyId) -> Result<KyberPreKeyRecord, ProtocolError> {
         debug!(key_id = id.0, "loading kyber pre-key");
         let (serialized, is_last_resort, timestamp): (Vec<u8>, i64, i64) = self
             .conn()
@@ -25,9 +22,7 @@ impl signal_rs_protocol::stores::KyberPreKeyStore for Database {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .map_err(|e| {
-                ProtocolError::StorageError(format!(
-                    "failed to load kyber pre-key {id}: {e}"
-                ))
+                ProtocolError::StorageError(format!("failed to load kyber pre-key {id}: {e}"))
             })?;
 
         Ok(KyberPreKeyRecord {
@@ -45,7 +40,11 @@ impl signal_rs_protocol::stores::KyberPreKeyStore for Database {
         id: KyberPreKeyId,
         record: &KyberPreKeyRecord,
     ) -> Result<(), ProtocolError> {
-        debug!(key_id = id.0, is_last_resort = record.is_last_resort, "saving kyber pre-key");
+        debug!(
+            key_id = id.0,
+            is_last_resort = record.is_last_resort,
+            "saving kyber pre-key"
+        );
         self.conn()
             .execute(
                 "INSERT INTO kyber_pre_key (account_id_type, key_id, serialized, is_last_resort, timestamp)
@@ -131,7 +130,11 @@ impl Database {
         id: KyberPreKeyId,
         record: &KyberPreKeyRecord,
     ) -> crate::error::Result<()> {
-        debug!(account_id_type, key_id = id.0, "saving kyber pre-key for account type");
+        debug!(
+            account_id_type,
+            key_id = id.0,
+            "saving kyber pre-key for account type"
+        );
         self.conn().execute(
             "INSERT INTO kyber_pre_key (account_id_type, key_id, serialized, is_last_resort, timestamp)
              VALUES (?1, ?2, ?3, ?4, ?5)

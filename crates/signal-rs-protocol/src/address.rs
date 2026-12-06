@@ -41,9 +41,6 @@ mod tests {
     fn display_format() {
         let uuid = Uuid::nil();
         let addr = ProtocolAddress::new(ServiceId::aci(uuid), DeviceId(1));
-        assert_eq!(
-            addr.to_string(),
-            "00000000-0000-0000-0000-000000000000.1"
-        );
+        assert_eq!(addr.to_string(), "00000000-0000-0000-0000-000000000000.1");
     }
 }

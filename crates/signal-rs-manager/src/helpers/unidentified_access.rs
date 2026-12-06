@@ -6,8 +6,8 @@
 //! - Determining whether to use sealed sender for each recipient
 //! - Managing the unidentified access mode per contact
 
-use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
 use aes_gcm::aead::Aead;
+use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
 use base64::Engine;
 use tracing::{debug, info, warn};
 
@@ -48,28 +48,31 @@ impl UnidentifiedAccessHelper {
 
         // Check if we have a cached certificate that is still valid
         if let Some(cached) = db.get_kv_blob(SENDER_CERTIFICATE_KEY)?
-            && !cached.is_empty() {
-                // Check if the cached certificate is still valid (not expired or expiring soon)
-                if let Some(expiry_str) = db.get_kv_string(SENDER_CERTIFICATE_EXPIRY_KEY)? {
-                    if let Ok(expiry_ms) = expiry_str.parse::<u64>() {
-                        let now_ms = std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .unwrap_or_default()
-                            .as_millis() as u64;
+            && !cached.is_empty()
+        {
+            // Check if the cached certificate is still valid (not expired or expiring soon)
+            if let Some(expiry_str) = db.get_kv_string(SENDER_CERTIFICATE_EXPIRY_KEY)? {
+                if let Ok(expiry_ms) = expiry_str.parse::<u64>() {
+                    let now_ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis() as u64;
 
-                        if expiry_ms > now_ms + CERTIFICATE_REFRESH_WINDOW_MS {
-                            debug!("using cached sender certificate (expires in {}s)",
-                                (expiry_ms - now_ms) / 1000);
-                            return Ok(cached);
-                        }
-                        debug!("cached sender certificate expires soon, refreshing");
+                    if expiry_ms > now_ms + CERTIFICATE_REFRESH_WINDOW_MS {
+                        debug!(
+                            "using cached sender certificate (expires in {}s)",
+                            (expiry_ms - now_ms) / 1000
+                        );
+                        return Ok(cached);
                     }
-                } else {
-                    // No expiry stored -- certificate was cached before this logic.
-                    // Treat as expired to force a refresh and store the expiry.
-                    warn!("cached sender certificate has no stored expiry, refreshing");
+                    debug!("cached sender certificate expires soon, refreshing");
                 }
+            } else {
+                // No expiry stored -- certificate was cached before this logic.
+                // Treat as expired to force a refresh and store the expiry.
+                warn!("cached sender certificate has no stored expiry, refreshing");
             }
+        }
 
         // Fetch a new certificate from the server.
         // include_e164 = true so the certificate contains our phone number
@@ -96,12 +99,15 @@ impl UnidentifiedAccessHelper {
         db.set_kv_blob(SENDER_CERTIFICATE_KEY, &cert_bytes)?;
         db.set_kv_string(SENDER_CERTIFICATE_EXPIRY_KEY, &expiry_ms.to_string())?;
 
-        info!(expires_in_hours = (expiry_ms.saturating_sub(
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as u64
-        )) / 3_600_000, "sender certificate fetched and cached");
+        info!(
+            expires_in_hours = (expiry_ms.saturating_sub(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_millis() as u64
+            )) / 3_600_000,
+            "sender certificate fetched and cached"
+        );
         Ok(cert_bytes)
     }
 
@@ -124,7 +130,8 @@ impl UnidentifiedAccessHelper {
             .map_err(|e| ManagerError::Other(format!("AES-GCM init failed: {e}")))?;
         let nonce = Nonce::default(); // 12 zero bytes
         let plaintext = [0u8; 16];
-        let ciphertext = cipher.encrypt(&nonce, plaintext.as_ref())
+        let ciphertext = cipher
+            .encrypt(&nonce, plaintext.as_ref())
             .map_err(|e| ManagerError::Other(format!("AES-GCM encrypt failed: {e}")))?;
 
         Ok(ciphertext[..16].to_vec())
@@ -206,9 +213,11 @@ fn extract_certificate_expiry(cert_bytes: &[u8]) -> Option<u64> {
                 }
                 // If this is field 1 (certificate), recurse into it
                 if field_number == 1
-                    && let Some(expiry) = extract_certificate_expiry(&cert_bytes[offset..offset + length]) {
-                        return Some(expiry);
-                    }
+                    && let Some(expiry) =
+                        extract_certificate_expiry(&cert_bytes[offset..offset + length])
+                {
+                    return Some(expiry);
+                }
                 offset += length;
             }
             5 => {
@@ -279,8 +288,10 @@ mod tests {
         let key = helper.compute_access_key(&profile_key).unwrap();
         assert_eq!(
             key,
-            [0x5a, 0x72, 0x3a, 0xce, 0xe5, 0x2c, 0x5e, 0xa0,
-             0x2b, 0x92, 0xa3, 0xa3, 0x60, 0xc0, 0x95, 0x95]
+            [
+                0x5a, 0x72, 0x3a, 0xce, 0xe5, 0x2c, 0x5e, 0xa0, 0x2b, 0x92, 0xa3, 0xa3, 0x60, 0xc0,
+                0x95, 0x95
+            ]
         );
     }
 

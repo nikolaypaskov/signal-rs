@@ -229,7 +229,8 @@ impl SessionRecord {
             use libsignal_protocol::kem;
             let kyber_pub = kem::PublicKey::deserialize(kyber_pub_bytes)
                 .map_err(|e| ProtocolError::InvalidKey(format!("invalid Kyber public key: {e}")))?;
-            let (shared_secret, ciphertext) = kyber_pub.encapsulate(&mut rand_09::rng())
+            let (shared_secret, ciphertext) = kyber_pub
+                .encapsulate(&mut rand_09::rng())
                 .map_err(|e| ProtocolError::InvalidKey(format!("Kyber encapsulate failed: {e}")))?;
             secrets.extend_from_slice(&shared_secret);
             Some(ciphertext.to_vec())
@@ -284,19 +285,22 @@ impl SessionRecord {
         base_key_wire.push(0x05);
         base_key_wire.extend_from_slice(our_ephemeral_public.as_bytes());
 
-        Ok((Self {
-            remote_identity_key: their_ik_wire,
-            root_key: sending_root_key,
-            sender_chain_key: sending_chain_key,
-            sender_counter: 0,
-            local_ephemeral_private: sending_ratchet_secret.to_bytes().to_vec(),
-            local_ephemeral_public: sending_ratchet_pub_wire,
-            receiver_chains: vec![receiver_chain],
-            previous_counter: 0,
-            skipped_keys: Vec::new(),
-            base_key: Some(base_key_wire),
-            remote_registration_id: 0,
-        }, kyber_ciphertext))
+        Ok((
+            Self {
+                remote_identity_key: their_ik_wire,
+                root_key: sending_root_key,
+                sender_chain_key: sending_chain_key,
+                sender_counter: 0,
+                local_ephemeral_private: sending_ratchet_secret.to_bytes().to_vec(),
+                local_ephemeral_public: sending_ratchet_pub_wire,
+                receiver_chains: vec![receiver_chain],
+                previous_counter: 0,
+                skipped_keys: Vec::new(),
+                base_key: Some(base_key_wire),
+                remote_registration_id: 0,
+            },
+            kyber_ciphertext,
+        ))
     }
 
     /// Perform PQXDH from Bob's (receiver) perspective.
@@ -384,8 +388,9 @@ impl SessionRecord {
             let kyber_sk = kem::SecretKey::deserialize(kyber_sk_bytes)
                 .map_err(|e| ProtocolError::InvalidKey(format!("invalid Kyber secret key: {e}")))?;
             let ct_box: Box<[u8]> = kyber_ct_bytes.into();
-            let shared_secret = kyber_sk.decapsulate(&ct_box)
-                .map_err(|e| ProtocolError::InvalidKey(format!("Kyber decapsulation failed: {e}")))?;
+            let shared_secret = kyber_sk.decapsulate(&ct_box).map_err(|e| {
+                ProtocolError::InvalidKey(format!("Kyber decapsulation failed: {e}"))
+            })?;
             secrets.extend_from_slice(&shared_secret);
         }
 
@@ -440,7 +445,10 @@ impl SessionRecord {
     ///
     /// Returns `(ciphertext, counter, MessageKeys)` where the caller can use
     /// the MessageKeys to build the MAC and wire format.
-    pub fn encrypt(&mut self, plaintext: &[u8]) -> Result<(Vec<u8>, u32, MessageKeys), ProtocolError> {
+    pub fn encrypt(
+        &mut self,
+        plaintext: &[u8],
+    ) -> Result<(Vec<u8>, u32, MessageKeys), ProtocolError> {
         let counter = self.sender_counter;
 
         // Derive message keys and advance the chain
@@ -486,8 +494,11 @@ impl SessionRecord {
         }
 
         // Now get the receiver chain for this ratchet key
-        let chain_idx = self.find_receiver_chain(sender_ratchet_key)
-            .ok_or_else(|| ProtocolError::InvalidMessage("no receiver chain found after ratchet".into()))?;
+        let chain_idx = self
+            .find_receiver_chain(sender_ratchet_key)
+            .ok_or_else(|| {
+                ProtocolError::InvalidMessage("no receiver chain found after ratchet".into())
+            })?;
 
         let chain = &self.receiver_chains[chain_idx];
 
@@ -547,7 +558,9 @@ impl SessionRecord {
             .map_err(|_| ProtocolError::InvalidKey("invalid ratchet key length".into()))?;
         let their_ratchet_public = PublicKey::from(their_ratchet_bytes);
 
-        let our_eph_bytes: [u8; 32] = self.local_ephemeral_private.as_slice()
+        let our_eph_bytes: [u8; 32] = self
+            .local_ephemeral_private
+            .as_slice()
             .try_into()
             .map_err(|_| ProtocolError::InvalidKey("invalid local ephemeral private key".into()))?;
         let our_eph_secret = StaticSecret::from(our_eph_bytes);
@@ -607,9 +620,10 @@ impl SessionRecord {
 
     /// Try to find and consume a skipped message key.
     fn try_skipped_key(&mut self, ratchet_key: &[u8], counter: u32) -> Option<MessageKeys> {
-        let idx = self.skipped_keys.iter().position(|sk| {
-            sk.ratchet_key == ratchet_key && sk.counter == counter
-        })?;
+        let idx = self
+            .skipped_keys
+            .iter()
+            .position(|sk| sk.ratchet_key == ratchet_key && sk.counter == counter)?;
 
         let sk = self.skipped_keys.remove(idx);
         Some(MessageKeys {
@@ -718,7 +732,10 @@ fn derive_chain_keys(chain_key: &[u8]) -> Result<(Vec<u8>, Vec<u8>), ProtocolErr
 ///     salt=None, ikm=message_key_seed, info="WhisperMessageKeys", len=80
 /// )
 /// ```
-fn derive_message_keys(message_key_seed: &[u8], counter: u32) -> Result<MessageKeys, ProtocolError> {
+fn derive_message_keys(
+    message_key_seed: &[u8],
+    counter: u32,
+) -> Result<MessageKeys, ProtocolError> {
     let hk = Hkdf::<Sha256>::new(None, message_key_seed);
     let mut okm = [0u8; 80];
     hk.expand(WHISPER_MESSAGE_KEYS_INFO, &mut okm)
@@ -828,7 +845,9 @@ mod tests {
         .unwrap();
 
         // Bob decrypts using Alice's sending ratchet key (from SignalMessage, not base key)
-        let (decrypted, _keys) = bob_session.decrypt(&ciphertext, counter, &alice_ratchet_key).unwrap();
+        let (decrypted, _keys) = bob_session
+            .decrypt(&ciphertext, counter, &alice_ratchet_key)
+            .unwrap();
         assert_eq!(decrypted, plaintext);
     }
 
@@ -878,7 +897,10 @@ mod tests {
 
         assert_eq!(session.root_key, deserialized.root_key);
         assert_eq!(session.sender_chain_key, deserialized.sender_chain_key);
-        assert_eq!(session.remote_identity_key, deserialized.remote_identity_key);
+        assert_eq!(
+            session.remote_identity_key,
+            deserialized.remote_identity_key
+        );
     }
 
     #[test]
@@ -944,7 +966,9 @@ mod tests {
         .unwrap();
 
         // First decrypt succeeds
-        bob_session.decrypt(&ct, counter, &alice_ratchet_key).unwrap();
+        bob_session
+            .decrypt(&ct, counter, &alice_ratchet_key)
+            .unwrap();
 
         // Second decrypt with same counter fails (duplicate)
         let result = bob_session.decrypt(&ct, counter, &alice_ratchet_key);
@@ -955,22 +979,12 @@ mod tests {
     fn invalid_key_lengths_rejected() {
         let our_identity = IdentityKeyPair::generate();
 
-        let result = SessionRecord::new_from_pre_key(
-            &our_identity,
-            &[0u8; 16],
-            &[0u8; 32],
-            None,
-            None,
-        );
+        let result =
+            SessionRecord::new_from_pre_key(&our_identity, &[0u8; 16], &[0u8; 32], None, None);
         assert!(result.is_err());
 
-        let result = SessionRecord::new_from_pre_key(
-            &our_identity,
-            &[0u8; 32],
-            &[0u8; 16],
-            None,
-            None,
-        );
+        let result =
+            SessionRecord::new_from_pre_key(&our_identity, &[0u8; 32], &[0u8; 16], None, None);
         assert!(result.is_err());
     }
 
@@ -1046,7 +1060,9 @@ mod tests {
         )
         .unwrap();
 
-        let (plaintext, _keys) = bob_session.decrypt(&ct, counter, &alice_ratchet_key).unwrap();
+        let (plaintext, _keys) = bob_session
+            .decrypt(&ct, counter, &alice_ratchet_key)
+            .unwrap();
         assert_eq!(plaintext, b"hello from alice");
 
         // Bob responds to Alice
@@ -1054,7 +1070,9 @@ mod tests {
 
         // Alice receives Bob's response (new ratchet key from Bob)
         let bob_ratchet_key = bob_session.local_ephemeral_public();
-        let (pt2, _keys2) = alice_session.decrypt(&ct2, counter2, bob_ratchet_key).unwrap();
+        let (pt2, _keys2) = alice_session
+            .decrypt(&ct2, counter2, bob_ratchet_key)
+            .unwrap();
         assert_eq!(pt2, b"hello from bob");
     }
 
@@ -1154,7 +1172,9 @@ mod tests {
         .unwrap();
 
         // Bob decrypts
-        let (plaintext, _keys) = bob_session.decrypt(&ct, counter, &alice_ratchet_key).unwrap();
+        let (plaintext, _keys) = bob_session
+            .decrypt(&ct, counter, &alice_ratchet_key)
+            .unwrap();
         assert_eq!(plaintext, b"PQXDH hello!");
 
         // Bob responds
@@ -1162,7 +1182,9 @@ mod tests {
         let bob_ratchet_key = bob_session.local_ephemeral_public().to_vec();
 
         // Alice decrypts Bob's response
-        let (pt2, _) = alice_session.decrypt(&ct2, counter2, &bob_ratchet_key).unwrap();
+        let (pt2, _) = alice_session
+            .decrypt(&ct2, counter2, &bob_ratchet_key)
+            .unwrap();
         assert_eq!(pt2, b"PQXDH reply!");
     }
 }

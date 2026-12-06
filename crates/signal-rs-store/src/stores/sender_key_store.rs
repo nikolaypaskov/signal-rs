@@ -108,14 +108,12 @@ impl Database {
         distribution_id: &Uuid,
     ) -> crate::error::Result<bool> {
         let dist_id_bytes = distribution_id.as_bytes().to_vec();
-        let count: i64 = self
-            .conn()
-            .query_row(
-                "SELECT COUNT(*) FROM sender_key_shared
+        let count: i64 = self.conn().query_row(
+            "SELECT COUNT(*) FROM sender_key_shared
                  WHERE address = ?1 AND device_id = ?2 AND distribution_id = ?3",
-                rusqlite::params![address, device_id as i64, dist_id_bytes],
-                |row| row.get(0),
-            )?;
+            rusqlite::params![address, device_id as i64, dist_id_bytes],
+            |row| row.get(0),
+        )?;
         Ok(count > 0)
     }
 

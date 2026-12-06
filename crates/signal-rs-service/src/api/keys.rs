@@ -10,7 +10,7 @@
 //! - GET  /v2/keys/check                    -- check pre-key staleness
 
 use base64::Engine;
-use base64::engine::{GeneralPurpose, GeneralPurposeConfig, DecodePaddingMode};
+use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 use serde::{Deserialize, Serialize};
 use tracing::debug;
 
@@ -201,7 +201,11 @@ impl<'a> KeysApi<'a> {
         };
         let path = format!("/v2/keys?identity={identity_str}");
         if let Ok(json) = serde_json::to_string(upload) {
-            let preview = if json.len() > 500 { &json[..500] } else { &json };
+            let preview = if json.len() > 500 {
+                &json[..500]
+            } else {
+                &json
+            };
             debug!(path = %path, json_preview = %preview, "uploading pre-keys");
         }
         self.http.put_json_no_response(&path, upload).await
@@ -330,9 +334,7 @@ impl<'a> KeysApi<'a> {
             let spk_signature = b64
                 .decode(&device_bundle.signed_pre_key.signature)
                 .map_err(|e| {
-                    ServiceError::InvalidResponse(format!(
-                        "invalid signed pre-key signature: {e}"
-                    ))
+                    ServiceError::InvalidResponse(format!("invalid signed pre-key signature: {e}"))
                 })?;
 
             // Decode optional one-time pre-key
@@ -351,9 +353,7 @@ impl<'a> KeysApi<'a> {
                     ServiceError::InvalidResponse(format!("invalid kyber pre-key public: {e}"))
                 })?;
                 let kpk_signature = b64.decode(&kpk.signature).map_err(|e| {
-                    ServiceError::InvalidResponse(format!(
-                        "invalid kyber pre-key signature: {e}"
-                    ))
+                    ServiceError::InvalidResponse(format!("invalid kyber pre-key signature: {e}"))
                 })?;
                 Some((KyberPreKeyId(kpk.key_id), kpk_public, kpk_signature))
             } else {

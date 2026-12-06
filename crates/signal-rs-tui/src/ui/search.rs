@@ -1,14 +1,14 @@
 use ratatui::{
+    Frame,
     layout::{Constraint, Direction, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
     widgets::{List, ListItem, Paragraph},
-    Frame,
 };
 
 use super::theme;
-use crate::state::app_state::SearchResult;
 use crate::state::AppState;
+use crate::state::app_state::SearchResult;
 
 /// Render the search view.
 pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
@@ -103,10 +103,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
                     } => ListItem::new(vec![
                         Line::from(vec![
                             Span::styled("[Msg] ", theme::success()),
-                            Span::styled(
-                                format!("{conversation_name} - {sender}"),
-                                name_style,
-                            ),
+                            Span::styled(format!("{conversation_name} - {sender}"), name_style),
                         ]),
                         Line::from(Span::styled(
                             truncate_str(body_preview, 60),

@@ -2,7 +2,12 @@ use color_eyre::Result;
 
 #[derive(clap::Args)]
 pub struct ReceiveArgs {
-    #[arg(short, long, default_value = "5", help = "Timeout in seconds (0 for infinite)")]
+    #[arg(
+        short,
+        long,
+        default_value = "5",
+        help = "Timeout in seconds (0 for infinite)"
+    )]
     pub timeout: u64,
 
     #[arg(long, help = "Maximum number of messages to receive")]
@@ -16,11 +21,17 @@ pub struct ReceiveArgs {
 }
 
 pub async fn execute(args: ReceiveArgs, global: &super::GlobalOpts) -> Result<()> {
-    let manager = super::load_manager(global.account.as_deref(), global.config.as_deref(), global.db_passphrase.as_deref())?;
+    let manager = super::load_manager(
+        global.account.as_deref(),
+        global.config.as_deref(),
+        global.db_passphrase.as_deref(),
+    )?;
 
     use signal_rs_manager::manager::SignalManager;
 
-    let messages = manager.receive_messages(args.timeout).await
+    let messages = manager
+        .receive_messages(args.timeout)
+        .await
         .map_err(|e| color_eyre::eyre::eyre!("failed to receive messages: {e}"))?;
 
     let messages = if let Some(max) = args.max_messages {
@@ -42,7 +53,9 @@ pub async fn execute(args: ReceiveArgs, global: &super::GlobalOpts) -> Result<()
             let timestamp = format_timestamp(msg.timestamp);
 
             // Group prefix
-            let group_prefix = msg.group_id.as_ref()
+            let group_prefix = msg
+                .group_id
+                .as_ref()
                 .map(|g| format!("[group:{g}] "))
                 .unwrap_or_default();
 
@@ -66,7 +79,11 @@ pub async fn execute(args: ReceiveArgs, global: &super::GlobalOpts) -> Result<()
             // Quote / reply display
             if let Some(ref quote) = msg.quote {
                 let quote_text = quote.text.as_deref().unwrap_or("...");
-                println!("  Reply to {}: \"{}\"", quote.author, truncate(quote_text, 60));
+                println!(
+                    "  Reply to {}: \"{}\"",
+                    quote.author,
+                    truncate(quote_text, 60)
+                );
             }
         }
     }

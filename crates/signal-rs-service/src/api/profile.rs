@@ -100,9 +100,7 @@ impl<'a> ProfileApi<'a> {
         version: &str,
         credential_request: &str,
     ) -> Result<SignalProfile> {
-        let path = format!(
-            "/v1/profile/{identifier}/{version}/{credential_request}",
-        );
+        let path = format!("/v1/profile/{identifier}/{version}/{credential_request}",);
         debug!(
             identifier = %identifier,
             version = version,
@@ -125,11 +123,7 @@ impl<'a> ProfileApi<'a> {
         let path = format!("/v1/profile/{identifier}");
         debug!(identifier = %identifier, "fetching profile (unidentified)");
         self.http
-            .get_json_with_header(
-                &path,
-                "Unidentified-Access-Key",
-                unidentified_access_key,
-            )
+            .get_json_with_header(&path, "Unidentified-Access-Key", unidentified_access_key)
             .await
     }
 
@@ -149,11 +143,7 @@ impl<'a> ProfileApi<'a> {
             "fetching versioned profile (unidentified)"
         );
         self.http
-            .get_json_with_header(
-                &path,
-                "Unidentified-Access-Key",
-                unidentified_access_key,
-            )
+            .get_json_with_header(&path, "Unidentified-Access-Key", unidentified_access_key)
             .await
     }
 

@@ -141,8 +141,9 @@ pub fn decrypt_attachment(
         .map_err(|e| ServiceError::InvalidResponse(format!("HMAC init failed: {e}")))?;
     hmac.update(iv);
     hmac.update(ciphertext);
-    hmac.verify_slice(mac)
-        .map_err(|_| ServiceError::InvalidResponse("attachment HMAC verification failed".to_string()))?;
+    hmac.verify_slice(mac).map_err(|_| {
+        ServiceError::InvalidResponse("attachment HMAC verification failed".to_string())
+    })?;
 
     // Decrypt with AES-256-CBC
     let aes_key: [u8; 32] = key

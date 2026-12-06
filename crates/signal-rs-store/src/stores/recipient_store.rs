@@ -61,14 +61,13 @@ impl Database {
             return Ok(r);
         }
 
-        self.conn().execute(
-            "INSERT INTO recipient (aci) VALUES (?1)",
-            [aci],
-        )?;
+        self.conn()
+            .execute("INSERT INTO recipient (aci) VALUES (?1)", [aci])?;
 
         let id = self.conn().last_insert_rowid();
-        self.get_recipient_by_id(id)?
-            .ok_or_else(|| StoreError::NotFound(format!("recipient with id {id} not found after insert")))
+        self.get_recipient_by_id(id)?.ok_or_else(|| {
+            StoreError::NotFound(format!("recipient with id {id} not found after insert"))
+        })
     }
 
     /// Update a recipient record.
@@ -161,7 +160,9 @@ impl Database {
     /// List all recipients.
     pub fn list_all_recipients(&self) -> Result<Vec<Recipient>> {
         debug!("listing all recipients");
-        let mut stmt = self.conn().prepare("SELECT * FROM recipient ORDER BY _id")?;
+        let mut stmt = self
+            .conn()
+            .prepare("SELECT * FROM recipient ORDER BY _id")?;
         let rows = stmt
             .query_map([], Recipient::from_row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -203,23 +204,21 @@ impl Database {
             return Ok(r);
         }
 
-        self.conn().execute(
-            "INSERT INTO recipient (number) VALUES (?1)",
-            [number],
-        )?;
+        self.conn()
+            .execute("INSERT INTO recipient (number) VALUES (?1)", [number])?;
 
         let id = self.conn().last_insert_rowid();
-        self.get_recipient_by_id(id)?
-            .ok_or_else(|| StoreError::NotFound(format!("recipient with id {id} not found after insert")))
+        self.get_recipient_by_id(id)?.ok_or_else(|| {
+            StoreError::NotFound(format!("recipient with id {id} not found after insert"))
+        })
     }
 
     /// Delete a recipient by ID.
     pub fn delete_recipient(&self, id: i64) -> Result<()> {
         debug!(id, "deleting recipient");
-        let affected = self.conn().execute(
-            "DELETE FROM recipient WHERE _id = ?1",
-            [id],
-        )?;
+        let affected = self
+            .conn()
+            .execute("DELETE FROM recipient WHERE _id = ?1", [id])?;
         if affected == 0 {
             return Err(StoreError::NotFound(format!("recipient with id {id}")));
         }
@@ -316,10 +315,8 @@ impl Database {
             rusqlite::params![primary_id, secondary_id],
         )?;
         // Delete the secondary recipient.
-        self.conn().execute(
-            "DELETE FROM recipient WHERE _id = ?1",
-            [secondary_id],
-        )?;
+        self.conn()
+            .execute("DELETE FROM recipient WHERE _id = ?1", [secondary_id])?;
         Ok(())
     }
 
@@ -408,8 +405,9 @@ impl Database {
             ],
         )?;
 
-        self.get_recipient_by_aci(aci)?
-            .ok_or_else(|| StoreError::NotFound(format!("recipient with aci {aci} not found after upsert")))
+        self.get_recipient_by_aci(aci)?.ok_or_else(|| {
+            StoreError::NotFound(format!("recipient with aci {aci} not found after upsert"))
+        })
     }
 
     /// List contacts: recipients that have a number or ACI and are not hidden.
@@ -461,7 +459,9 @@ mod tests {
     #[test]
     fn get_recipient_by_username() {
         let db = Database::open_in_memory().unwrap();
-        let mut r = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap();
+        let mut r = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+            .unwrap();
         r.username = Some("alice.01".into());
         db.update_recipient(&r).unwrap();
 
@@ -473,11 +473,16 @@ mod tests {
     #[test]
     fn get_recipient_by_pni() {
         let db = Database::open_in_memory().unwrap();
-        let mut r = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee").unwrap();
+        let mut r = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+            .unwrap();
         r.pni = Some("11111111-2222-3333-4444-555555555555".into());
         db.update_recipient(&r).unwrap();
 
-        let found = db.get_recipient_by_pni("11111111-2222-3333-4444-555555555555").unwrap().unwrap();
+        let found = db
+            .get_recipient_by_pni("11111111-2222-3333-4444-555555555555")
+            .unwrap()
+            .unwrap();
         assert_eq!(found.id, r.id);
         assert!(db.get_recipient_by_pni("nonexistent").unwrap().is_none());
     }
@@ -485,8 +490,12 @@ mod tests {
     #[test]
     fn get_or_create_recipient_by_number() {
         let db = Database::open_in_memory().unwrap();
-        let r1 = db.get_or_create_recipient_by_number("+15551234567").unwrap();
-        let r2 = db.get_or_create_recipient_by_number("+15551234567").unwrap();
+        let r1 = db
+            .get_or_create_recipient_by_number("+15551234567")
+            .unwrap();
+        let r2 = db
+            .get_or_create_recipient_by_number("+15551234567")
+            .unwrap();
         assert_eq!(r1.id, r2.id);
         assert_eq!(r1.number.as_deref(), Some("+15551234567"));
     }
@@ -494,7 +503,9 @@ mod tests {
     #[test]
     fn delete_recipient() {
         let db = Database::open_in_memory().unwrap();
-        let r = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-111111111111").unwrap();
+        let r = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-111111111111")
+            .unwrap();
         db.delete_recipient(r.id).unwrap();
         assert!(db.get_recipient_by_id(r.id).unwrap().is_none());
 
@@ -505,13 +516,17 @@ mod tests {
     #[test]
     fn search_recipients() {
         let db = Database::open_in_memory().unwrap();
-        let mut r1 = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-111111111111").unwrap();
+        let mut r1 = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-111111111111")
+            .unwrap();
         r1.given_name = Some("Alice".into());
         r1.family_name = Some("Smith".into());
         r1.number = Some("+15551234567".into());
         db.update_recipient(&r1).unwrap();
 
-        let mut r2 = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-222222222222").unwrap();
+        let mut r2 = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-222222222222")
+            .unwrap();
         r2.given_name = Some("Bob".into());
         r2.profile_given_name = Some("Bobby".into());
         db.update_recipient(&r2).unwrap();
@@ -535,7 +550,9 @@ mod tests {
     #[test]
     fn set_recipient_blocked() {
         let db = Database::open_in_memory().unwrap();
-        let r = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-111111111111").unwrap();
+        let r = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-111111111111")
+            .unwrap();
         assert!(!r.blocked);
 
         db.set_recipient_blocked(r.id, true).unwrap();
@@ -550,7 +567,9 @@ mod tests {
     #[test]
     fn set_recipient_expiration() {
         let db = Database::open_in_memory().unwrap();
-        let r = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-111111111111").unwrap();
+        let r = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-111111111111")
+            .unwrap();
 
         db.set_recipient_expiration(r.id, Some(3600)).unwrap();
         let loaded = db.get_recipient_by_id(r.id).unwrap().unwrap();
@@ -564,7 +583,9 @@ mod tests {
     #[test]
     fn update_recipient_profile() {
         let db = Database::open_in_memory().unwrap();
-        let r = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-111111111111").unwrap();
+        let r = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-111111111111")
+            .unwrap();
 
         db.update_recipient_profile(
             r.id,
@@ -581,19 +602,37 @@ mod tests {
         assert_eq!(loaded.profile_family_name.as_deref(), Some("Smith"));
         assert_eq!(loaded.profile_about.as_deref(), Some("Hello world"));
         assert_eq!(loaded.profile_about_emoji.as_deref(), Some("🎉"));
-        assert_eq!(loaded.profile_avatar_url_path.as_deref(), Some("/avatars/alice.jpg"));
+        assert_eq!(
+            loaded.profile_avatar_url_path.as_deref(),
+            Some("/avatars/alice.jpg")
+        );
     }
 
     #[test]
     fn merge_recipients() {
         let db = Database::open_in_memory().unwrap();
-        let r1 = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-111111111111").unwrap();
-        let r2 = db.get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-222222222222").unwrap();
+        let r1 = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-111111111111")
+            .unwrap();
+        let r2 = db
+            .get_or_create_recipient("aaaaaaaa-bbbb-cccc-dddd-222222222222")
+            .unwrap();
 
         // Create a thread for the secondary recipient.
         let thread = db.get_or_create_thread_for_recipient(r2.id).unwrap();
         // Insert a message from the secondary recipient.
-        db.insert_message(thread.id, Some(r2.id), 1000, None, Some("hello"), crate::models::message::MessageType::Normal, None, None, None).unwrap();
+        db.insert_message(
+            thread.id,
+            Some(r2.id),
+            1000,
+            None,
+            Some("hello"),
+            crate::models::message::MessageType::Normal,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
 
         // Merge r2 into r1.
         db.merge_recipients(r1.id, r2.id).unwrap();
@@ -617,8 +656,12 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
 
         // Create two recipients.
-        let r1 = db.get_or_create_recipient("11111111-1111-1111-1111-111111111111").unwrap();
-        let mut r2 = db.get_or_create_recipient("22222222-2222-2222-2222-222222222222").unwrap();
+        let r1 = db
+            .get_or_create_recipient("11111111-1111-1111-1111-111111111111")
+            .unwrap();
+        let mut r2 = db
+            .get_or_create_recipient("22222222-2222-2222-2222-222222222222")
+            .unwrap();
 
         // Hide the second one.
         r2.hidden = true;
@@ -645,22 +688,25 @@ mod tests {
                 Some(&[0xAB; 32]),
                 Some("Alice"),
                 Some("Smith"),
-                false,  // blocked
-                false,  // archived
-                true,   // profile_sharing
-                false,  // hide_story
-                false,  // hidden
-                0,      // mute_until
-                None,   // unregistered_timestamp
-                None,   // nick_name_given_name
-                None,   // nick_name_family_name
+                false, // blocked
+                false, // archived
+                true,  // profile_sharing
+                false, // hide_story
+                false, // hidden
+                0,     // mute_until
+                None,  // unregistered_timestamp
+                None,  // nick_name_given_name
+                None,  // nick_name_family_name
                 Some("A note"),
             )
             .unwrap();
 
         assert_eq!(r.aci.as_deref(), Some(aci));
         assert_eq!(r.number.as_deref(), Some("+15551234567"));
-        assert_eq!(r.pni.as_deref(), Some("11111111-2222-3333-4444-555555555555"));
+        assert_eq!(
+            r.pni.as_deref(),
+            Some("11111111-2222-3333-4444-555555555555")
+        );
         assert_eq!(r.username.as_deref(), Some("alice.01"));
         assert_eq!(r.profile_key.as_deref(), Some(&[0xAB; 32][..]));
         assert_eq!(r.given_name.as_deref(), Some("Alice"));
@@ -688,13 +734,13 @@ mod tests {
                 aci,
                 Some(&[0x03; 16]),
                 None,
-                None,  // number is None, should keep old value via COALESCE
+                None, // number is None, should keep old value via COALESCE
                 None,
                 None,
                 None,
                 Some("NewName"),
                 None,
-                true,  // blocked
+                true, // blocked
                 false,
                 false,
                 false,
@@ -733,8 +779,15 @@ mod tests {
             Some(&[0xAB; 32]),
             Some("First"),
             Some("Last"),
-            false, false, false, false, false, 0,
-            None, None, None,
+            false,
+            false,
+            false,
+            false,
+            false,
+            0,
+            None,
+            None,
+            None,
             Some("note1"),
         )
         .unwrap();
@@ -745,10 +798,22 @@ mod tests {
                 aci,
                 Some(&[0x05; 16]), // storage_id updates
                 None,
-                None, None, None, None, None, None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
                 true, // blocked changes
-                false, false, false, false, 0,
-                None, None, None, None,
+                false,
+                false,
+                false,
+                false,
+                0,
+                None,
+                None,
+                None,
+                None,
             )
             .unwrap();
 

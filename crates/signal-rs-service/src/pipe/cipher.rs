@@ -17,11 +17,12 @@ use hmac::{Hmac, Mac};
 use sha2::Sha256;
 
 use signal_rs_protocol::stores::{
-    IdentityKeyStore, KyberPreKeyStore, PreKeyStore, SenderKeyStore, SessionStore, SignedPreKeyStore,
+    IdentityKeyStore, KyberPreKeyStore, PreKeyStore, SenderKeyStore, SessionStore,
+    SignedPreKeyStore,
 };
 use signal_rs_protocol::{
-    ProtocolAddress, SessionRecord, WirePreKeySignalMessage, WireSignalMessage,
-    WireSenderKeyMessage, SenderKeyRecord,
+    ProtocolAddress, SenderKeyRecord, SessionRecord, WirePreKeySignalMessage, WireSenderKeyMessage,
+    WireSignalMessage,
 };
 use tracing::debug;
 
@@ -111,13 +112,24 @@ impl CiphertextType {
 /// access the local identity key pair, look up pre-keys for session establishment,
 /// and decrypt sender-key group messages.
 pub struct SignalCipher<
-    S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + PreKeyStore + KyberPreKeyStore,
+    S: SessionStore
+        + IdentityKeyStore
+        + SenderKeyStore
+        + SignedPreKeyStore
+        + PreKeyStore
+        + KyberPreKeyStore,
 > {
     store: S,
 }
 
-impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + PreKeyStore + KyberPreKeyStore>
-    SignalCipher<S>
+impl<
+    S: SessionStore
+        + IdentityKeyStore
+        + SenderKeyStore
+        + SignedPreKeyStore
+        + PreKeyStore
+        + KyberPreKeyStore,
+> SignalCipher<S>
 {
     /// Create a new SignalCipher backed by the given store.
     pub fn new(store: S) -> Self {
@@ -152,12 +164,9 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
             })?;
 
         // Get our identity key pair for MAC computation
-        let our_identity = self
-            .store
-            .get_identity_key_pair()
-            .map_err(|e| {
-                ServiceError::InvalidResponse(format!("failed to get identity key pair: {e}"))
-            })?;
+        let our_identity = self.store.get_identity_key_pair().map_err(|e| {
+            ServiceError::InvalidResponse(format!("failed to get identity key pair: {e}"))
+        })?;
 
         // Encrypt using the session's sending chain
         let (ciphertext, _counter, keys) = session
@@ -180,15 +189,12 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
         );
 
         // Persist the updated session (chain key advanced)
-        self.store.store_session(address, &session).map_err(|e| {
-            ServiceError::InvalidResponse(format!("session store failed: {e}"))
-        })?;
+        self.store
+            .store_session(address, &session)
+            .map_err(|e| ServiceError::InvalidResponse(format!("session store failed: {e}")))?;
 
         // Get local registration ID for the server
-        let registration_id = self
-            .store
-            .get_local_registration_id()
-            .unwrap_or(0);
+        let registration_id = self.store.get_local_registration_id().unwrap_or(0);
 
         Ok(CiphertextMessage {
             data: wire_message,
@@ -225,9 +231,7 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
         let sender_key_record = self
             .store
             .load_sender_key(&self_address, distribution_id)
-            .map_err(|e| {
-                ServiceError::InvalidResponse(format!("sender key load failed: {e}"))
-            })?
+            .map_err(|e| ServiceError::InvalidResponse(format!("sender key load failed: {e}")))?
             .ok_or_else(|| {
                 ServiceError::InvalidResponse(format!(
                     "no sender key for self, distribution {distribution_id}"
@@ -285,8 +289,8 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
             .map_err(|_| ServiceError::InvalidResponse("invalid IV length".into()))?;
 
         let encryptor = Aes256CbcEnc::new(&key_arr.into(), &iv_arr.into());
-        let ciphertext = encryptor
-            .encrypt_padded_vec_mut::<aes::cipher::block_padding::Pkcs7>(plaintext);
+        let ciphertext =
+            encryptor.encrypt_padded_vec_mut::<aes::cipher::block_padding::Pkcs7>(plaintext);
 
         // Advance chain key: next_chain_key = HMAC-SHA256(chain_key, [0x02])
         let mut mac2 = HmacSha256::new_from_slice(&chain_key)
@@ -325,10 +329,11 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
             pub_bytes.extend_from_slice(public.as_bytes());
             let ik = signal_rs_protocol::IdentityKey::from_bytes(&pub_bytes)
                 .map_err(|e| ServiceError::InvalidResponse(format!("signing key error: {e}")))?;
-            let ikp = signal_rs_protocol::IdentityKeyPair::new(ik, priv_key.to_vec())
-                .map_err(|e| ServiceError::InvalidResponse(format!("signing key pair error: {e}")))?;
-            ikp.sign(signed_data)
-                .unwrap_or_else(|_| dummy_sig.to_vec())
+            let ikp =
+                signal_rs_protocol::IdentityKeyPair::new(ik, priv_key.to_vec()).map_err(|e| {
+                    ServiceError::InvalidResponse(format!("signing key pair error: {e}"))
+                })?;
+            ikp.sign(signed_data).unwrap_or_else(|_| dummy_sig.to_vec())
         } else {
             // No private key available — use dummy signature
             dummy_sig.to_vec()
@@ -356,9 +361,7 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
         let updated_record = SenderKeyRecord::from_bytes(new_key_data);
         self.store
             .store_sender_key(&self_address, distribution_id, &updated_record)
-            .map_err(|e| {
-                ServiceError::InvalidResponse(format!("sender key store failed: {e}"))
-            })?;
+            .map_err(|e| ServiceError::InvalidResponse(format!("sender key store failed: {e}")))?;
 
         debug!(
             distribution_id = %distribution_id,
@@ -399,12 +402,9 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
         let inner = self.encrypt(address, plaintext).await?;
 
         // Get our identity key pair
-        let our_identity = self
-            .store
-            .get_identity_key_pair()
-            .map_err(|e| {
-                ServiceError::InvalidResponse(format!("failed to get identity key pair: {e}"))
-            })?;
+        let our_identity = self.store.get_identity_key_pair().map_err(|e| {
+            ServiceError::InvalidResponse(format!("failed to get identity key pair: {e}"))
+        })?;
 
         // Load the session to get the base key (local ephemeral public)
         let session = self
@@ -460,18 +460,10 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
         }
 
         let decrypted = match message_type {
-            CiphertextType::PreKey => {
-                self.decrypt_pre_key_message(address, ciphertext)?
-            }
-            CiphertextType::Whisper => {
-                self.decrypt_whisper_message(address, ciphertext)?
-            }
-            CiphertextType::SenderKey => {
-                self.decrypt_sender_key_message(address, ciphertext)?
-            }
-            CiphertextType::Plaintext => {
-                ciphertext.to_vec()
-            }
+            CiphertextType::PreKey => self.decrypt_pre_key_message(address, ciphertext)?,
+            CiphertextType::Whisper => self.decrypt_whisper_message(address, ciphertext)?,
+            CiphertextType::SenderKey => self.decrypt_sender_key_message(address, ciphertext)?,
+            CiphertextType::Plaintext => ciphertext.to_vec(),
         };
 
         Ok(Plaintext {
@@ -486,16 +478,10 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
     ///
     /// Unseals the outer V1 sealed-sender layer (double ECDH + AES-256-CTR + HMAC),
     /// then dispatches the inner ciphertext based on the message type from the USMC.
-    pub async fn decrypt_sealed_sender(
-        &self,
-        ciphertext: &[u8],
-    ) -> Result<Plaintext> {
-        let our_identity = self
-            .store
-            .get_identity_key_pair()
-            .map_err(|e| {
-                ServiceError::InvalidResponse(format!("failed to get identity key pair: {e}"))
-            })?;
+    pub async fn decrypt_sealed_sender(&self, ciphertext: &[u8]) -> Result<Plaintext> {
+        let our_identity = self.store.get_identity_key_pair().map_err(|e| {
+            ServiceError::InvalidResponse(format!("failed to get identity key pair: {e}"))
+        })?;
 
         let timestamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -519,7 +505,9 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
         );
 
         // Save the sender's identity key from the sealed sender layer
-        if let Ok(identity_key) = signal_rs_protocol::IdentityKey::from_bytes(&unsealed.sender_identity_key) {
+        if let Ok(identity_key) =
+            signal_rs_protocol::IdentityKey::from_bytes(&unsealed.sender_identity_key)
+        {
             let _ = self.store.save_identity(&sender_address, &identity_key);
         }
 
@@ -549,10 +537,9 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
         ciphertext: &[u8],
     ) -> Result<Vec<u8>> {
         // Parse the PreKeySignalMessage wire format
-        let pre_key_msg = WirePreKeySignalMessage::deserialize(ciphertext)
-            .map_err(|e| {
-                ServiceError::InvalidResponse(format!("pre-key message parse failed: {e}"))
-            })?;
+        let pre_key_msg = WirePreKeySignalMessage::deserialize(ciphertext).map_err(|e| {
+            ServiceError::InvalidResponse(format!("pre-key message parse failed: {e}"))
+        })?;
 
         debug!(
             sender = %address,
@@ -563,17 +550,16 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
         );
 
         // Get our identity key pair
-        let our_identity = self
-            .store
-            .get_identity_key_pair()
-            .map_err(|e| {
-                ServiceError::InvalidResponse(format!("failed to get identity key pair: {e}"))
-            })?;
+        let our_identity = self.store.get_identity_key_pair().map_err(|e| {
+            ServiceError::InvalidResponse(format!("failed to get identity key pair: {e}"))
+        })?;
 
         // Look up our signed pre-key
         let signed_pre_key = self
             .store
-            .get_signed_pre_key(signal_rs_protocol::SignedPreKeyId(pre_key_msg.signed_pre_key_id))
+            .get_signed_pre_key(signal_rs_protocol::SignedPreKeyId(
+                pre_key_msg.signed_pre_key_id,
+            ))
             .map_err(|e| {
                 ServiceError::InvalidResponse(format!(
                     "failed to load signed pre-key {}: {e}",
@@ -586,7 +572,9 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
             match self.store.get_pre_key(signal_rs_protocol::PreKeyId(pk_id)) {
                 Ok(pk) => {
                     // Remove the one-time pre-key after use
-                    let _ = self.store.remove_pre_key(signal_rs_protocol::PreKeyId(pk_id));
+                    let _ = self
+                        .store
+                        .remove_pre_key(signal_rs_protocol::PreKeyId(pk_id));
                     Some(pk.private_key)
                 }
                 Err(_) => None,
@@ -603,7 +591,9 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
             match self.store.get_kyber_pre_key(KyberPreKeyId(kyber_pk_id)) {
                 Ok(kyber_record) => {
                     let sk_bytes = kyber_record.key_pair_serialized[1569..].to_vec();
-                    let _ = self.store.mark_kyber_pre_key_used(KyberPreKeyId(kyber_pk_id));
+                    let _ = self
+                        .store
+                        .mark_kyber_pre_key_used(KyberPreKeyId(kyber_pk_id));
                     Some((sk_bytes, kyber_ct.clone()))
                 }
                 Err(_) => None,
@@ -613,7 +603,9 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
         };
 
         // Establish session via PQXDH from receiver (Bob) perspective
-        let kyber_refs = kyber_data.as_ref().map(|(sk, ct): &(Vec<u8>, Vec<u8>)| (sk.as_slice(), ct.as_slice()));
+        let kyber_refs = kyber_data
+            .as_ref()
+            .map(|(sk, ct): &(Vec<u8>, Vec<u8>)| (sk.as_slice(), ct.as_slice()));
         let mut session = SessionRecord::new_from_received_pre_key(
             &our_identity,
             &signed_pre_key.private_key,
@@ -622,22 +614,23 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
             &pre_key_msg.base_key,
             kyber_refs,
         )
-        .map_err(|e| {
-            ServiceError::InvalidResponse(format!("pre-key session setup failed: {e}"))
-        })?;
+        .map_err(|e| ServiceError::InvalidResponse(format!("pre-key session setup failed: {e}")))?;
 
         // Store the sender's registration ID so we can include it when sending back.
         session.set_remote_registration_id(pre_key_msg.registration_id);
 
         // The inner message is a complete SignalMessage (version + protobuf + MAC)
-        let inner_msg = WireSignalMessage::deserialize(&pre_key_msg.message)
-            .map_err(|e| {
-                ServiceError::InvalidResponse(format!("inner signal message parse failed: {e}"))
-            })?;
+        let inner_msg = WireSignalMessage::deserialize(&pre_key_msg.message).map_err(|e| {
+            ServiceError::InvalidResponse(format!("inner signal message parse failed: {e}"))
+        })?;
 
         // Decrypt the inner message's ciphertext
         let (plaintext, keys) = session
-            .decrypt(&inner_msg.ciphertext, inner_msg.counter, &inner_msg.ratchet_key)
+            .decrypt(
+                &inner_msg.ciphertext,
+                inner_msg.counter,
+                &inner_msg.ratchet_key,
+            )
             .map_err(|e| {
                 ServiceError::InvalidResponse(format!("pre-key message decrypt failed: {e}"))
             })?;
@@ -646,9 +639,7 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
         let our_identity_bytes = our_identity.public_key().serialize();
         let mac_valid = inner_msg
             .verify_mac(&keys.mac_key, &pre_key_msg.identity_key, our_identity_bytes)
-            .map_err(|e| {
-                ServiceError::InvalidResponse(format!("MAC verification error: {e}"))
-            })?;
+            .map_err(|e| ServiceError::InvalidResponse(format!("MAC verification error: {e}")))?;
 
         if !mac_valid {
             return Err(ServiceError::InvalidResponse(
@@ -657,14 +648,16 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
         }
 
         // Save the sender's identity
-        if let Ok(identity_key) = signal_rs_protocol::IdentityKey::from_bytes(&pre_key_msg.identity_key) {
+        if let Ok(identity_key) =
+            signal_rs_protocol::IdentityKey::from_bytes(&pre_key_msg.identity_key)
+        {
             let _ = self.store.save_identity(address, &identity_key);
         }
 
         // Store the new session
-        self.store.store_session(address, &session).map_err(|e| {
-            ServiceError::InvalidResponse(format!("session store failed: {e}"))
-        })?;
+        self.store
+            .store_session(address, &session)
+            .map_err(|e| ServiceError::InvalidResponse(format!("session store failed: {e}")))?;
 
         Ok(plaintext)
     }
@@ -678,19 +671,16 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
         ciphertext: &[u8],
     ) -> Result<Vec<u8>> {
         // Parse the SignalMessage wire format
-        let signal_msg = WireSignalMessage::deserialize(ciphertext)
-            .map_err(|e| {
-                ServiceError::InvalidResponse(format!("signal message parse failed: {e}"))
-            })?;
+        let signal_msg = WireSignalMessage::deserialize(ciphertext).map_err(|e| {
+            ServiceError::InvalidResponse(format!("signal message parse failed: {e}"))
+        })?;
 
         // Load the existing session
         let mut session = self
             .store
             .load_session(address)
             .map_err(|e| ServiceError::InvalidResponse(format!("session load failed: {e}")))?
-            .ok_or_else(|| {
-                ServiceError::InvalidResponse(format!("no session for {address}"))
-            })?;
+            .ok_or_else(|| ServiceError::InvalidResponse(format!("no session for {address}")))?;
 
         // Decrypt using the session (provides ratchet key, counter, ciphertext)
         let (plaintext, keys) = session
@@ -699,26 +689,19 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
                 signal_msg.counter,
                 &signal_msg.ratchet_key,
             )
-            .map_err(|e| {
-                ServiceError::InvalidResponse(format!("whisper decrypt failed: {e}"))
-            })?;
+            .map_err(|e| ServiceError::InvalidResponse(format!("whisper decrypt failed: {e}")))?;
 
         // Verify the MAC
-        let our_identity = self
-            .store
-            .get_identity_key_pair()
-            .map_err(|e| {
-                ServiceError::InvalidResponse(format!("failed to get identity key pair: {e}"))
-            })?;
+        let our_identity = self.store.get_identity_key_pair().map_err(|e| {
+            ServiceError::InvalidResponse(format!("failed to get identity key pair: {e}"))
+        })?;
 
         let our_identity_bytes = our_identity.public_key().serialize();
         let sender_identity = session.remote_identity_key();
 
         let mac_valid = signal_msg
             .verify_mac(&keys.mac_key, sender_identity, our_identity_bytes)
-            .map_err(|e| {
-                ServiceError::InvalidResponse(format!("MAC verification error: {e}"))
-            })?;
+            .map_err(|e| ServiceError::InvalidResponse(format!("MAC verification error: {e}")))?;
 
         if !mac_valid {
             return Err(ServiceError::InvalidResponse(
@@ -727,9 +710,9 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
         }
 
         // Store the updated session (receiving chain advanced)
-        self.store.store_session(address, &session).map_err(|e| {
-            ServiceError::InvalidResponse(format!("session store failed: {e}"))
-        })?;
+        self.store
+            .store_session(address, &session)
+            .map_err(|e| ServiceError::InvalidResponse(format!("session store failed: {e}")))?;
 
         Ok(plaintext)
     }
@@ -746,10 +729,9 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
         ciphertext: &[u8],
     ) -> Result<Vec<u8>> {
         // Parse the SenderKeyMessage wire format
-        let sk_msg = WireSenderKeyMessage::deserialize(ciphertext)
-            .map_err(|e| {
-                ServiceError::InvalidResponse(format!("sender key message parse failed: {e}"))
-            })?;
+        let sk_msg = WireSenderKeyMessage::deserialize(ciphertext).map_err(|e| {
+            ServiceError::InvalidResponse(format!("sender key message parse failed: {e}"))
+        })?;
 
         // Extract the distribution UUID
         if sk_msg.distribution_uuid.len() != 16 {
@@ -774,9 +756,7 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
         let sender_key_record = self
             .store
             .load_sender_key(address, distribution_id)
-            .map_err(|e| {
-                ServiceError::InvalidResponse(format!("sender key load failed: {e}"))
-            })?
+            .map_err(|e| ServiceError::InvalidResponse(format!("sender key load failed: {e}")))?
             .ok_or_else(|| {
                 ServiceError::InvalidResponse(format!(
                     "no sender key for {address} distribution {distribution_id}"
@@ -981,12 +961,24 @@ mod tests {
     #[test]
     fn all_wire_types_from_envelope_types() {
         // Envelope type 1 = CIPHERTEXT (Whisper)
-        assert_eq!(CiphertextType::from_wire_type(1), Some(CiphertextType::Whisper));
+        assert_eq!(
+            CiphertextType::from_wire_type(1),
+            Some(CiphertextType::Whisper)
+        );
         // Envelope type 3 = PREKEY_BUNDLE
-        assert_eq!(CiphertextType::from_wire_type(3), Some(CiphertextType::PreKey));
+        assert_eq!(
+            CiphertextType::from_wire_type(3),
+            Some(CiphertextType::PreKey)
+        );
         // Envelope type 7 = SENDER_KEY
-        assert_eq!(CiphertextType::from_wire_type(7), Some(CiphertextType::SenderKey));
+        assert_eq!(
+            CiphertextType::from_wire_type(7),
+            Some(CiphertextType::SenderKey)
+        );
         // Envelope type 8 = PLAINTEXT_CONTENT
-        assert_eq!(CiphertextType::from_wire_type(8), Some(CiphertextType::Plaintext));
+        assert_eq!(
+            CiphertextType::from_wire_type(8),
+            Some(CiphertextType::Plaintext)
+        );
     }
 }

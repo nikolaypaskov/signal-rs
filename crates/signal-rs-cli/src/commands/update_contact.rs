@@ -2,7 +2,7 @@ use color_eyre::Result;
 
 use signal_rs_manager::manager::SignalManager;
 
-use super::{load_manager, parse_recipient, GlobalOpts};
+use super::{GlobalOpts, load_manager, parse_recipient};
 
 #[derive(clap::Args)]
 pub struct UpdateContactArgs {
@@ -17,7 +17,11 @@ pub struct UpdateContactArgs {
 }
 
 pub async fn execute(args: UpdateContactArgs, global: &GlobalOpts) -> Result<()> {
-    let manager = load_manager(global.account.as_deref(), global.config.as_deref(), global.db_passphrase.as_deref())?;
+    let manager = load_manager(
+        global.account.as_deref(),
+        global.config.as_deref(),
+        global.db_passphrase.as_deref(),
+    )?;
     let recipient = parse_recipient(&args.recipient);
 
     if let Some(name) = &args.name {
@@ -27,13 +31,17 @@ pub async fn execute(args: UpdateContactArgs, global: &GlobalOpts) -> Result<()>
             None => (name.as_str(), None),
         };
 
-        manager.set_contact_name(&recipient, given, family).await
+        manager
+            .set_contact_name(&recipient, given, family)
+            .await
             .map_err(|e| color_eyre::eyre::eyre!("failed to set contact name: {e}"))?;
         eprintln!("Contact name updated.");
     }
 
     if let Some(seconds) = args.expiration {
-        manager.set_expiration_timer(&recipient, seconds).await
+        manager
+            .set_expiration_timer(&recipient, seconds)
+            .await
             .map_err(|e| color_eyre::eyre::eyre!("failed to set expiration timer: {e}"))?;
         if seconds == 0 {
             eprintln!("Disappearing messages disabled.");

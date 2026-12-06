@@ -305,9 +305,9 @@ impl From<&AttachmentInfo> for proto::AttachmentPointer {
             height: Some(a.height),
             caption: a.caption.clone(),
             cdn_number: Some(a.cdn_number),
-            attachment_identifier: Some(
-                proto::attachment_pointer::AttachmentIdentifier::CdnKey(a.cdn_key.clone()),
-            ),
+            attachment_identifier: Some(proto::attachment_pointer::AttachmentIdentifier::CdnKey(
+                a.cdn_key.clone(),
+            )),
             // Fields we don't track in AttachmentInfo
             thumbnail: None,
             incremental_digest: None,
@@ -399,9 +399,7 @@ impl From<&MentionInfo> for proto::data_message::BodyRange {
             start: Some(m.start),
             length: Some(m.length),
             associated_value: Some(
-                proto::data_message::body_range::AssociatedValue::MentionAci(
-                    m.uuid.to_string(),
-                ),
+                proto::data_message::body_range::AssociatedValue::MentionAci(m.uuid.to_string()),
             ),
         }
     }
@@ -418,7 +416,11 @@ impl From<&DataContent> for proto::DataMessage {
 
         proto::DataMessage {
             body: d.body.clone(),
-            attachments: d.attachments.iter().map(proto::AttachmentPointer::from).collect(),
+            attachments: d
+                .attachments
+                .iter()
+                .map(proto::AttachmentPointer::from)
+                .collect(),
             group: None,
             group_v2: d.group_id.as_ref().map(|gid| proto::GroupContextV2 {
                 master_key: Some(gid.clone()),
@@ -430,8 +432,10 @@ impl From<&DataContent> for proto::DataMessage {
             profile_key: d.profile_key.clone(),
             timestamp: Some(d.timestamp),
             quote: d.quote.as_ref().map(proto::data_message::Quote::from),
-            contact: d.contacts.iter().map(|c| {
-                proto::data_message::Contact {
+            contact: d
+                .contacts
+                .iter()
+                .map(|c| proto::data_message::Contact {
                     name: Some(proto::data_message::contact::Name {
                         display_name: Some(c.name.clone()),
                         given_name: None,
@@ -440,26 +444,32 @@ impl From<&DataContent> for proto::DataMessage {
                         suffix: None,
                         middle_name: None,
                     }),
-                    number: c.phone_numbers.iter().map(|p| {
-                        proto::data_message::contact::Phone {
+                    number: c
+                        .phone_numbers
+                        .iter()
+                        .map(|p| proto::data_message::contact::Phone {
                             value: Some(p.clone()),
                             r#type: None,
                             label: None,
-                        }
-                    }).collect(),
+                        })
+                        .collect(),
                     email: Vec::new(),
                     address: Vec::new(),
                     avatar: None,
                     organization: None,
-                }
-            }).collect(),
-            preview: d.previews.iter().map(|p| proto::Preview {
-                url: Some(p.url.clone()),
-                title: p.title.clone(),
-                image: None,
-                description: p.description.clone(),
-                date: None,
-            }).collect(),
+                })
+                .collect(),
+            preview: d
+                .previews
+                .iter()
+                .map(|p| proto::Preview {
+                    url: Some(p.url.clone()),
+                    title: p.title.clone(),
+                    image: None,
+                    description: p.description.clone(),
+                    date: None,
+                })
+                .collect(),
             sticker: d.sticker.as_ref().map(|s| proto::data_message::Sticker {
                 pack_id: Some(s.pack_id.clone()),
                 pack_key: Some(s.pack_key.clone()),
@@ -471,7 +481,11 @@ impl From<&DataContent> for proto::DataMessage {
             is_view_once: Some(d.is_view_once),
             reaction: d.reaction.as_ref().map(proto::data_message::Reaction::from),
             delete: None,
-            body_ranges: d.mentions.iter().map(proto::data_message::BodyRange::from).collect(),
+            body_ranges: d
+                .mentions
+                .iter()
+                .map(proto::data_message::BodyRange::from)
+                .collect(),
             group_call_update: None,
             payment: None,
             story_context: None,
@@ -482,53 +496,69 @@ impl From<&DataContent> for proto::DataMessage {
 
 impl From<proto::DataMessage> for DataContent {
     fn from(dm: proto::DataMessage) -> Self {
-        let group_id = dm.group_v2.as_ref()
+        let group_id = dm
+            .group_v2
+            .as_ref()
             .and_then(|g| g.master_key.clone())
             .or_else(|| dm.group.as_ref().and_then(|g| g.id.clone()));
 
-        let is_expiration_update = dm.flags
+        let is_expiration_update = dm
+            .flags
             .map(|f| f & (proto::data_message::Flags::ExpirationTimerUpdate as i32 as u32) != 0)
             .unwrap_or(false);
 
-        let mentions: Vec<MentionInfo> = dm.body_ranges.iter().filter_map(|br| {
-            if let Some(proto::data_message::body_range::AssociatedValue::MentionAci(ref aci)) =
-                br.associated_value
-            {
-                let uuid = Uuid::parse_str(aci).ok()?;
-                Some(MentionInfo {
-                    uuid,
-                    start: br.start.unwrap_or(0),
-                    length: br.length.unwrap_or(0),
-                })
-            } else {
-                None
-            }
-        }).collect();
+        let mentions: Vec<MentionInfo> = dm
+            .body_ranges
+            .iter()
+            .filter_map(|br| {
+                if let Some(proto::data_message::body_range::AssociatedValue::MentionAci(ref aci)) =
+                    br.associated_value
+                {
+                    let uuid = Uuid::parse_str(aci).ok()?;
+                    Some(MentionInfo {
+                        uuid,
+                        start: br.start.unwrap_or(0),
+                        length: br.length.unwrap_or(0),
+                    })
+                } else {
+                    None
+                }
+            })
+            .collect();
 
-        let contacts: Vec<SharedContactInfo> = dm.contact.into_iter().map(|c| {
-            let name = c.name
-                .and_then(|n| {
-                    n.display_name
-                        .or(n.given_name)
-                })
-                .unwrap_or_default();
-            let phone_numbers = c.number.into_iter()
-                .filter_map(|p| p.value)
-                .collect();
-            SharedContactInfo { name, phone_numbers }
-        }).collect();
+        let contacts: Vec<SharedContactInfo> = dm
+            .contact
+            .into_iter()
+            .map(|c| {
+                let name = c
+                    .name
+                    .and_then(|n| n.display_name.or(n.given_name))
+                    .unwrap_or_default();
+                let phone_numbers = c.number.into_iter().filter_map(|p| p.value).collect();
+                SharedContactInfo {
+                    name,
+                    phone_numbers,
+                }
+            })
+            .collect();
 
-        let previews: Vec<PreviewInfo> = dm.preview.into_iter().map(|p| {
-            PreviewInfo {
+        let previews: Vec<PreviewInfo> = dm
+            .preview
+            .into_iter()
+            .map(|p| PreviewInfo {
                 url: p.url.unwrap_or_default(),
                 title: p.title,
                 description: p.description,
-            }
-        }).collect();
+            })
+            .collect();
 
         DataContent {
             body: dm.body,
-            attachments: dm.attachments.into_iter().map(AttachmentInfo::from).collect(),
+            attachments: dm
+                .attachments
+                .into_iter()
+                .map(AttachmentInfo::from)
+                .collect(),
             group_id,
             quote: dm.quote.map(QuoteInfo::from),
             reaction: dm.reaction.map(ReactionInfo::from),
@@ -576,11 +606,17 @@ impl From<&SyncContent> for proto::SyncMessage {
         };
 
         match &s.kind {
-            SyncKind::SentTranscript { destination, timestamp, content } => {
+            SyncKind::SentTranscript {
+                destination,
+                timestamp,
+                content,
+            } => {
                 msg.sent = Some(proto::sync_message::Sent {
                     destination_service_id: destination.map(|d| d.to_string()),
                     timestamp: Some(*timestamp),
-                    message: content.as_ref().map(|c| proto::DataMessage::from(c.as_ref())),
+                    message: content
+                        .as_ref()
+                        .map(|c| proto::DataMessage::from(c.as_ref())),
                     expiration_start_timestamp: None,
                     unidentified_status: Vec::new(),
                     is_recipient_update: None,
@@ -603,20 +639,22 @@ impl From<&SyncContent> for proto::SyncMessage {
                 });
             }
             SyncKind::ReadReceipts { entries } => {
-                msg.read = entries.iter().map(|(sid, ts)| {
-                    proto::sync_message::Read {
+                msg.read = entries
+                    .iter()
+                    .map(|(sid, ts)| proto::sync_message::Read {
                         sender_aci: Some(sid.to_string()),
                         timestamp: Some(*ts),
-                    }
-                }).collect();
+                    })
+                    .collect();
             }
             SyncKind::ViewedReceipts { entries } => {
-                msg.viewed = entries.iter().map(|(sid, ts)| {
-                    proto::sync_message::Viewed {
+                msg.viewed = entries
+                    .iter()
+                    .map(|(sid, ts)| proto::sync_message::Viewed {
                         sender_aci: Some(sid.to_string()),
                         timestamp: Some(*ts),
-                    }
-                }).collect();
+                    })
+                    .collect();
             }
             SyncKind::Contacts => {
                 msg.contacts = Some(proto::sync_message::Contacts {
@@ -647,9 +685,7 @@ impl From<&SyncContent> for proto::SyncMessage {
                 });
             }
             SyncKind::FetchLatest => {
-                msg.fetch_latest = Some(proto::sync_message::FetchLatest {
-                    r#type: None,
-                });
+                msg.fetch_latest = Some(proto::sync_message::FetchLatest { r#type: None });
             }
             SyncKind::Keys => {
                 msg.keys = Some(proto::sync_message::Keys {
@@ -684,29 +720,43 @@ impl From<&SyncContent> for proto::SyncMessage {
 impl From<proto::SyncMessage> for SyncContent {
     fn from(sm: proto::SyncMessage) -> Self {
         let kind = if let Some(sent) = sm.sent {
-            let destination = sent.destination_service_id
+            let destination = sent
+                .destination_service_id
                 .as_deref()
                 .and_then(parse_service_id);
             let timestamp = sent.timestamp.unwrap_or(0);
             let content = sent.message.map(|dm| Box::new(DataContent::from(dm)));
-            SyncKind::SentTranscript { destination, timestamp, content }
+            SyncKind::SentTranscript {
+                destination,
+                timestamp,
+                content,
+            }
         } else if let Some(req) = sm.request {
-            let request_type = req.r#type
+            let request_type = req
+                .r#type
                 .and_then(|t| proto::sync_message::request::Type::try_from(t).ok())
                 .map(|t| t.as_str_name().to_string())
                 .unwrap_or_else(|| "UNKNOWN".to_string());
             SyncKind::Request { request_type }
         } else if !sm.read.is_empty() {
-            let entries = sm.read.into_iter().filter_map(|r| {
-                let sid = r.sender_aci.as_deref().and_then(parse_service_id)?;
-                Some((sid, r.timestamp.unwrap_or(0)))
-            }).collect();
+            let entries = sm
+                .read
+                .into_iter()
+                .filter_map(|r| {
+                    let sid = r.sender_aci.as_deref().and_then(parse_service_id)?;
+                    Some((sid, r.timestamp.unwrap_or(0)))
+                })
+                .collect();
             SyncKind::ReadReceipts { entries }
         } else if !sm.viewed.is_empty() {
-            let entries = sm.viewed.into_iter().filter_map(|v| {
-                let sid = v.sender_aci.as_deref().and_then(parse_service_id)?;
-                Some((sid, v.timestamp.unwrap_or(0)))
-            }).collect();
+            let entries = sm
+                .viewed
+                .into_iter()
+                .filter_map(|v| {
+                    let sid = v.sender_aci.as_deref().and_then(parse_service_id)?;
+                    Some((sid, v.timestamp.unwrap_or(0)))
+                })
+                .collect();
             SyncKind::ViewedReceipts { entries }
         } else if sm.contacts.is_some() {
             SyncKind::Contacts
@@ -749,7 +799,8 @@ impl From<&TypingContent> for proto::TypingMessage {
 
 impl From<proto::TypingMessage> for TypingContent {
     fn from(tm: proto::TypingMessage) -> Self {
-        let action = tm.action
+        let action = tm
+            .action
             .and_then(|a| proto::typing_message::Action::try_from(a).ok())
             .map(|a| match a {
                 proto::typing_message::Action::Started => TypingAction::Started,
@@ -781,7 +832,8 @@ impl From<&ReceiptContent> for proto::ReceiptMessage {
 
 impl From<proto::ReceiptMessage> for ReceiptContent {
     fn from(rm: proto::ReceiptMessage) -> Self {
-        let receipt_type = rm.r#type
+        let receipt_type = rm
+            .r#type
             .and_then(|t| proto::receipt_message::Type::try_from(t).ok())
             .map(|t| match t {
                 proto::receipt_message::Type::Delivery => ReceiptType::Delivery,
@@ -881,9 +933,7 @@ impl From<&StoryContent> for proto::StoryMessage {
             allows_replies: Some(s.allows_replies),
             body_ranges: Vec::new(),
             attachment: s.attachment.as_ref().map(|a| {
-                proto::story_message::Attachment::FileAttachment(
-                    proto::AttachmentPointer::from(a),
-                )
+                proto::story_message::Attachment::FileAttachment(proto::AttachmentPointer::from(a))
             }),
         }
     }
@@ -974,8 +1024,8 @@ impl From<proto::Content> for SignalContent {
 // Encode / Decode helpers
 // ---------------------------------------------------------------------------
 
+use crate::error::{Result, ServiceError};
 use prost::Message;
-use crate::error::{ServiceError, Result};
 
 /// Encode a `SignalContent` to padded protobuf wire bytes ready for encryption.
 ///
@@ -1030,8 +1080,7 @@ fn get_padded_size(size: usize) -> usize {
 /// Strips Signal's content padding (trailing `0x80` + zeros) before parsing.
 pub fn decode_content(bytes: &[u8]) -> Result<SignalContent> {
     let unpadded = strip_content_padding(bytes);
-    let proto_content = proto::Content::decode(unpadded)
-        .map_err(ServiceError::Protocol)?;
+    let proto_content = proto::Content::decode(unpadded).map_err(ServiceError::Protocol)?;
     Ok(SignalContent::from(proto_content))
 }
 
@@ -1353,7 +1402,9 @@ mod tests {
 
     #[test]
     fn call_content_offer_roundtrip() {
-        let original = CallContent { call_type: CallType::Offer };
+        let original = CallContent {
+            call_type: CallType::Offer,
+        };
         let proto_cm = proto::CallMessage::from(&original);
         let restored = CallContent::from(proto_cm);
         assert_eq!(restored.call_type, CallType::Offer);
@@ -1361,7 +1412,9 @@ mod tests {
 
     #[test]
     fn call_content_hangup_roundtrip() {
-        let original = CallContent { call_type: CallType::Hangup };
+        let original = CallContent {
+            call_type: CallType::Hangup,
+        };
         let proto_cm = proto::CallMessage::from(&original);
         let restored = CallContent::from(proto_cm);
         assert_eq!(restored.call_type, CallType::Hangup);
@@ -1369,7 +1422,9 @@ mod tests {
 
     #[test]
     fn call_content_busy_roundtrip() {
-        let original = CallContent { call_type: CallType::Busy };
+        let original = CallContent {
+            call_type: CallType::Busy,
+        };
         let proto_cm = proto::CallMessage::from(&original);
         let restored = CallContent::from(proto_cm);
         assert_eq!(restored.call_type, CallType::Busy);

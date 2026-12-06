@@ -219,10 +219,7 @@ impl StickerHelper {
     /// List all installed sticker packs.
     ///
     /// Returns a list of (pack_id, pack_key, title) tuples.
-    pub async fn list_packs(
-        &self,
-        db: &Database,
-    ) -> Result<Vec<(String, String, Option<String>)>> {
+    pub async fn list_packs(&self, db: &Database) -> Result<Vec<(String, String, Option<String>)>> {
         debug!("listing installed sticker packs");
 
         let pack_ids = get_pack_list(db)?;
@@ -231,11 +228,12 @@ impl StickerHelper {
         for pack_id in pack_ids {
             let key = format!("{STICKER_PACK_PREFIX}{pack_id}");
             if let Some(info_str) = db.get_kv_string(&key)?
-                && let Ok(info) = serde_json::from_str::<serde_json::Value>(&info_str) {
-                    let pack_key = info["key"].as_str().unwrap_or("").to_string();
-                    let title = info["title"].as_str().map(|s| s.to_string());
-                    packs.push((pack_id, pack_key, title));
-                }
+                && let Ok(info) = serde_json::from_str::<serde_json::Value>(&info_str)
+            {
+                let pack_key = info["key"].as_str().unwrap_or("").to_string();
+                let title = info["title"].as_str().map(|s| s.to_string());
+                packs.push((pack_id, pack_key, title));
+            }
         }
 
         debug!(count = packs.len(), "listed sticker packs");
