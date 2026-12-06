@@ -284,6 +284,24 @@ mod tests {
         assert!(spk.timestamp > 0);
     }
 
+    /// What the server checks before it accepts the keys (registration,
+    /// linking, key upload): both signatures verify against the identity key.
+    #[test]
+    fn pre_key_signatures_pass_the_servers_check() {
+        for _ in 0..32 {
+            let identity = IdentityKeyPair::generate();
+            let identity_key =
+                libsignal_protocol::PublicKey::deserialize(identity.public_key().serialize())
+                    .unwrap();
+            let signed = generate_signed_pre_key(1, &identity);
+            assert!(identity_key.verify_signature(&signed.public_key, &signed.signature));
+            let kyber = generate_kyber_pre_key(1, &identity, true);
+            assert!(
+                identity_key.verify_signature(&kyber.key_pair_serialized[..1569], &kyber.signature)
+            );
+        }
+    }
+
     #[test]
     fn generate_kyber_pre_key_has_correct_sizes() {
         let identity = IdentityKeyPair::generate();
