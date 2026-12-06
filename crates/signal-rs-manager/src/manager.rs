@@ -456,7 +456,7 @@ impl ManagerImpl {
             .service
             .get_authenticated_ws()
             .await
-            .map_err(|e| ManagerError::Other(format!("WebSocket connect failed: {e}")))
+            .map_err(ManagerError::Service)
     }
 
     /// Process a single incoming WebSocket request (envelope).

@@ -343,6 +343,13 @@ async fn receiver_loop(
         // reconnect every few seconds.
         let ws = match manager.connect_message_pipe().await {
             Ok(ws) => ws,
+            Err(signal_rs_manager::error::ManagerError::Service(e)) if e.ends_session() => {
+                tracing::error!(%e, "background receiver: stopping, reconnecting would not help");
+                let _ = event_tx.send(event::AppEvent::ConnectionChanged(
+                    event::ConnectionStatusEvent::Disconnected,
+                ));
+                return;
+            }
             Err(e) => {
                 tracing::warn!(%e, "background receiver: failed to open message pipe");
                 let _ = event_tx.send(event::AppEvent::ConnectionChanged(
@@ -437,6 +444,13 @@ async fn receiver_loop(
                                     tracing::warn!(%e, "background receiver: failed to process request");
                                 }
                             }
+                        }
+                        Err(e) if e.ends_session() => {
+                            tracing::error!(%e, "background receiver: stopping, reconnecting would not help");
+                            let _ = event_tx.send(event::AppEvent::ConnectionChanged(
+                                event::ConnectionStatusEvent::Disconnected,
+                            ));
+                            return;
                         }
                         Err(e) => {
                             tracing::warn!(%e, "background receiver: WebSocket pipe broken");

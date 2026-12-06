@@ -133,6 +133,9 @@ async fn run(cli: Cli) -> Result<()> {
                 info!("persistent WebSocket connected");
                 ws
             }
+            Err(signal_rs_manager::error::ManagerError::Service(e)) if e.ends_session() => {
+                return Err(eyre!("not reconnecting: {e}"));
+            }
             Err(e) => {
                 warn!("failed to connect WebSocket: {e}");
                 eprintln!("Connection failed: {e}. Retrying in {reconnect_delay:?}...");
@@ -146,6 +149,9 @@ async fn run(cli: Cli) -> Result<()> {
         loop {
             let request = match ws.receive_request().await {
                 Ok(req) => req,
+                // Another client has this device's connection, or the
+                // credentials were refused: reconnecting would not help.
+                Err(e) if e.ends_session() => return Err(eyre!("not reconnecting: {e}")),
                 Err(e) => {
                     warn!("WebSocket disconnected: {e}");
                     eprintln!("WebSocket disconnected: {e}. Reconnecting...");
