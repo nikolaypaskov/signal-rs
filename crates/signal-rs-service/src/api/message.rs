@@ -79,6 +79,25 @@ pub struct StaleSessionsResponse {
     pub stale_devices: Vec<u32>,
 }
 
+/// What authorizes a multi-recipient send, which the server requires to be
+/// anonymous.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MultiRecipientAccess {
+    /// The XOR of every recipient's unidentified access key, base64.
+    CombinedAccessKey(String),
+    /// A group send endorsement token, base64.
+    GroupSendToken(String),
+}
+
+impl MultiRecipientAccess {
+    fn header(&self) -> (&'static str, &str) {
+        match self {
+            MultiRecipientAccess::CombinedAccessKey(key) => ("Unidentified-Access-Key", key),
+            MultiRecipientAccess::GroupSendToken(token) => ("Group-Send-Token", token),
+        }
+    }
+}
+
 /// Response from multi-recipient send.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -201,7 +220,12 @@ impl<'a> MessageApi<'a> {
             "sending message (unidentified / sealed sender)"
         );
         self.http
-            .put_json_with_unidentified_access(&path, request, unidentified_access_key)
+            .anonymous_json(
+                reqwest::Method::PUT,
+                &path,
+                &[("Unidentified-Access-Key", unidentified_access_key)],
+                Some(request),
+            )
             .await
     }
 
@@ -210,9 +234,12 @@ impl<'a> MessageApi<'a> {
     /// PUT /v1/messages/multi_recipient?ts={timestamp}&online={online}&urgent={urgent}&story={story}
     ///
     /// The payload is a binary-encoded multi-recipient message (not JSON).
-    /// Returns information about recipients that could not be reached.
+    /// The request is anonymous: `access` authorizes it instead of the
+    /// account's credentials. Returns the recipients that could not be
+    /// reached.
     pub async fn send_multi_recipient(
         &self,
+        access: &MultiRecipientAccess,
         payload: &[u8],
         timestamp: u64,
         online: bool,
@@ -231,7 +258,15 @@ impl<'a> MessageApi<'a> {
         );
         let resp_bytes = self
             .http
-            .put(&path, Bytes::copy_from_slice(payload))
+            .anonymous_request(
+                reqwest::Method::PUT,
+                &path,
+                &[access.header()],
+                Some((
+                    Bytes::copy_from_slice(payload),
+                    "application/vnd.signal-messenger.mrm",
+                )),
+            )
             .await?;
         // Parse the response for any 404 recipients
         let text = String::from_utf8_lossy(&resp_bytes);

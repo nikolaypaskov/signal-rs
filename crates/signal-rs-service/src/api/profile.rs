@@ -127,7 +127,12 @@ impl<'a> ProfileApi<'a> {
         let path = format!("/v1/profile/{identifier}");
         debug!(identifier = %identifier, "fetching profile (unidentified)");
         self.http
-            .get_json_with_header(&path, "Unidentified-Access-Key", unidentified_access_key)
+            .anonymous_json::<_, ()>(
+                reqwest::Method::GET,
+                &path,
+                &[("Unidentified-Access-Key", unidentified_access_key)],
+                None,
+            )
             .await
     }
 
@@ -147,7 +152,12 @@ impl<'a> ProfileApi<'a> {
             "fetching versioned profile (unidentified)"
         );
         self.http
-            .get_json_with_header(&path, "Unidentified-Access-Key", unidentified_access_key)
+            .anonymous_json::<_, ()>(
+                reqwest::Method::GET,
+                &path,
+                &[("Unidentified-Access-Key", unidentified_access_key)],
+                None,
+            )
             .await
     }
 
