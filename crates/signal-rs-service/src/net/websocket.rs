@@ -503,14 +503,26 @@ impl Driver {
             match disconnect {
                 Disconnect::Closing => {
                     self.state.send_replace(WebSocketState::Disconnecting);
+                    // What was queued before the close (an acknowledgement
+                    // sent just before dropping the socket) goes out first.
+                    let connection = self.connection;
+                    let mut queued = Vec::new();
+                    while let Ok(outgoing) = self.write_rx.try_recv() {
+                        if outgoing.connection.is_none_or(|c| c == connection) {
+                            queued.push(WsMessage::Binary(outgoing.frame));
+                        }
+                    }
                     let goodbye = CloseFrame {
                         code: CloseCode::Normal,
                         reason: "".into(),
                     };
-                    let _ = tokio::time::timeout(
-                        CLOSE_TIMEOUT,
-                        write.send(WsMessage::Close(Some(goodbye))),
-                    )
+                    queued.push(WsMessage::Close(Some(goodbye)));
+                    let _ = tokio::time::timeout(CLOSE_TIMEOUT, async {
+                        for message in queued {
+                            write.send(message).await?;
+                        }
+                        Ok::<_, tokio_tungstenite::tungstenite::Error>(())
+                    })
                     .await;
                     return self.finish(End::Closed);
                 }

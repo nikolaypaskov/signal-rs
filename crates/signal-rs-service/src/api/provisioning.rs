@@ -9,6 +9,8 @@
 //!
 //! Endpoint: wss://chat.signal.org/v1/websocket/provisioning/
 
+use std::time::Duration;
+
 use base64::Engine;
 use prost::Message;
 use serde::{Deserialize, Serialize};
@@ -147,32 +149,59 @@ impl ProvisioningApi {
         Ok((uuid, cipher, ws))
     }
 
-    /// Wait for and decrypt the provision message from the primary device.
-    pub async fn receive_provision_message(
-        ws: &SignalWebSocket,
+    /// Wait, up to `timeout`, for the primary device to provision this one.
+    ///
+    /// Opens the provisioning socket and calls `on_link_uri` with the
+    /// `sgnl://linkdevice` URI to show (as a QR code) for each address the
+    /// server assigns. The server closes the socket after a while, and the
+    /// address dies with it; the socket reconnects and `on_link_uri` is
+    /// called again with the new one, which replaces the old. Returns the
+    /// decrypted provision message once the primary device sends it, or
+    /// [`ServiceError::Timeout`].
+    pub async fn provision(
+        config: &ServiceConfig,
         cipher: &ProvisioningCipher,
+        timeout: Duration,
+        mut on_link_uri: impl FnMut(&str) + Send,
     ) -> Result<DecryptedProvisionMessage> {
-        debug!("waiting for provision message from primary device...");
-
-        let request = ws.receive_request().await?;
-        debug!(path = %request.path, "received provision envelope");
-
-        let envelope = if let Some(body) = &request.body {
-            ProvisionEnvelope::decode(body.as_slice()).map_err(|e| {
-                ServiceError::ProvisioningCipher(format!("failed to decode ProvisionEnvelope: {e}"))
-            })?
-        } else {
-            return Err(ServiceError::ProvisioningCipher(
-                "provision envelope request has no body".into(),
-            ));
+        let ws = SignalWebSocket::connect(config, "/v1/websocket/provisioning/", None).await?;
+        let wait = async {
+            loop {
+                let request = ws.receive_request().await?;
+                let body = request.body.as_deref().unwrap_or_default();
+                match (request.verb.as_str(), request.path.as_str()) {
+                    ("PUT", "/v1/address") => {
+                        let uuid = ProvisioningUuid::decode(body)
+                            .ok()
+                            .and_then(|p| p.uuid)
+                            .ok_or_else(|| {
+                                ServiceError::ProvisioningCipher(
+                                    "no provisioning address in the server's request".into(),
+                                )
+                            })?;
+                        request.ack.send(200).await?;
+                        debug!("provisioning address assigned");
+                        on_link_uri(&Self::build_device_link_uri(
+                            &uuid,
+                            &cipher.public_key_bytes(),
+                        ));
+                    }
+                    ("PUT", "/v1/message") => {
+                        let envelope = ProvisionEnvelope::decode(body).map_err(|e| {
+                            ServiceError::ProvisioningCipher(format!(
+                                "failed to decode ProvisionEnvelope: {e}"
+                            ))
+                        })?;
+                        request.ack.send(200).await?;
+                        return Ok(cipher.decrypt(&envelope)?.into());
+                    }
+                    (verb, path) => debug!(verb, path, "ignoring provisioning request"),
+                }
+            }
         };
-
-        // Acknowledge
-        request.ack.send(200).await?;
-
-        // Decrypt
-        let provision_message = cipher.decrypt(&envelope)?;
-        Ok(provision_message.into())
+        tokio::time::timeout(timeout, wait)
+            .await
+            .map_err(|_| ServiceError::Timeout)?
     }
 
     /// Build the device link URI from the provisioning UUID and public key.

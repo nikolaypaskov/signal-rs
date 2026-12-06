@@ -68,3 +68,29 @@ async fn an_acknowledgement_stays_on_its_connection() {
     let ack = second.response_to(id, Duration::from_secs(2)).await;
     assert_eq!(ack.and_then(|a| a.status), Some(200));
 }
+
+#[tokio::test]
+async fn acknowledgements_sent_before_closing_go_out_first() {
+    let server = FakeServer::start().await;
+    let client = connect(&server).await;
+    let mut socket = server.accept_websocket().await;
+
+    let mut ids = Vec::new();
+    for n in 0..50u8 {
+        ids.push(socket.send_request("PUT", "/api/v1/message", vec![n]).await);
+    }
+    for _ in 0..50 {
+        let request = client.receive_request().await.unwrap();
+        request.ack.send(200).await.unwrap();
+    }
+    // Dropped as soon as the last one is handed over.
+    drop(client);
+
+    let mut acknowledged = Vec::new();
+    while let Some(message) = socket.next_message(Duration::from_secs(2)).await {
+        if let Some(response) = message.response {
+            acknowledged.push(response.id.unwrap());
+        }
+    }
+    assert_eq!(acknowledged, ids);
+}

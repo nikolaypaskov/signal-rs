@@ -339,6 +339,9 @@ pub struct StickerPack {
 // Helper: encode keys to base64
 // ---------------------------------------------------------------------------
 
+/// How long linking waits for the primary device to scan a code.
+const LINK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
 fn b64(data: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(data)
 }
@@ -1071,23 +1074,25 @@ impl SignalManager for ManagerImpl {
     async fn link(&self, device_name: &str) -> Result<String> {
         info!(device_name, "starting device linking");
 
-        // Start provisioning
-        let (uuid, cipher, ws) = ProvisioningApi::start_provisioning(&self.context.config).await?;
-
-        // Build device link URI
-        let uri = ProvisioningApi::build_device_link_uri(&uuid, &cipher.public_key_bytes());
-        info!(uri = %uri, "device link URI generated");
-
-        // Display QR code for scanning
-        if let Err(e) = qr2term::print_qr(&uri) {
-            debug!("failed to print QR code: {e}");
-        }
-        eprintln!("\nLink URI: {uri}");
-        eprintln!("\nScan this QR code with your primary Signal device.");
-        eprintln!("Waiting for primary device...\n");
-
-        // Wait for provision message
-        let provision = ProvisioningApi::receive_provision_message(&ws, &cipher).await?;
+        // Show a QR code for each link address; the server replaces the
+        // address when it recycles the socket, and the old code stops working.
+        let cipher = signal_rs_service::api::provisioning_cipher::ProvisioningCipher::new();
+        let mut shown = 0;
+        let show = |uri: &str| {
+            info!("device link URI generated");
+            if shown > 0 {
+                eprintln!("\nThe previous code expired. Scan this one instead:\n");
+            }
+            shown += 1;
+            if let Err(e) = qr2term::print_qr(uri) {
+                debug!("failed to print QR code: {e}");
+            }
+            eprintln!("\nLink URI: {uri}");
+            eprintln!("\nScan this QR code with your primary Signal device.");
+            eprintln!("Waiting for primary device...\n");
+        };
+        let provision =
+            ProvisioningApi::provision(&self.context.config, &cipher, LINK_TIMEOUT, show).await?;
         info!("received provision message from primary device");
 
         let phone_number = provision.number.clone().unwrap_or_default();
@@ -1138,9 +1143,6 @@ impl SignalManager for ManagerImpl {
         if let Ok(json) = serde_json::to_string_pretty(&finish_request) {
             debug!("finish link request body:\n{json}");
         }
-
-        // Close the provisioning WebSocket before finishing the link
-        drop(ws);
 
         // Use temporary credentials to complete linking
         let aci_uuid = Uuid::parse_str(&aci)
