@@ -195,7 +195,7 @@ pub enum Command {
     StartChangeNumber(crate::commands::start_change_number::StartChangeNumberArgs),
     /// Finish phone number change
     FinishChangeNumber(crate::commands::finish_change_number::FinishChangeNumberArgs),
-    /// Unregister account
+    /// Unregister this device (a linked device removes itself); --delete-account deletes the account
     Unregister(crate::commands::unregister::UnregisterArgs),
     /// Delete local account data
     DeleteLocalAccountData(crate::commands::delete_local_account_data::DeleteLocalAccountDataArgs),
