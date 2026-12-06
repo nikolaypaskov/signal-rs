@@ -9,8 +9,8 @@ pub struct SubmitRateLimitChallengeArgs {
     pub captcha: String,
 }
 
-pub async fn execute(args: SubmitRateLimitChallengeArgs) -> Result<()> {
-    let manager = super::load_manager(None, None, None)?;
+pub async fn execute(args: SubmitRateLimitChallengeArgs, global: &super::GlobalOpts) -> Result<()> {
+    let manager = super::load_manager(global)?;
 
     use signal_rs_manager::manager::SignalManager;
 

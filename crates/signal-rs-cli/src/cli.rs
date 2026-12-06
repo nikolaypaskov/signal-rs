@@ -50,10 +50,9 @@ pub struct Cli {
     #[arg(
         long,
         global = true,
-        default_value = "live",
-        help = "Service environment"
+        help = "Service environment for a new account [default: live]; an existing account stays on its own"
     )]
-    pub service_environment: ServiceEnvironment,
+    pub service_environment: Option<ServiceEnvironment>,
 
     #[arg(
         long,

@@ -6,8 +6,8 @@ pub struct AddDeviceArgs {
     pub uri: String,
 }
 
-pub async fn execute(_args: AddDeviceArgs) -> Result<()> {
-    let manager = super::load_manager(None, None, None)?;
+pub async fn execute(_args: AddDeviceArgs, global: &super::GlobalOpts) -> Result<()> {
+    let manager = super::load_manager(global)?;
 
     use signal_rs_manager::manager::SignalManager;
 

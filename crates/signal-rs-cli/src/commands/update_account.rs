@@ -23,11 +23,7 @@ pub struct UpdateAccountArgs {
 }
 
 pub async fn execute(args: UpdateAccountArgs, global: &GlobalOpts) -> Result<()> {
-    let manager = load_manager(
-        global.account.as_deref(),
-        global.config.as_deref(),
-        global.db_passphrase.as_deref(),
-    )?;
+    let manager = load_manager(global)?;
 
     // Update configuration if any config options were provided
     if args.read_receipts.is_some()

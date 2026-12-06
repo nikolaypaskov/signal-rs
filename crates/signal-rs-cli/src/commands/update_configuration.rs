@@ -20,11 +20,7 @@ pub struct UpdateConfigurationArgs {
 }
 
 pub async fn execute(args: UpdateConfigurationArgs, global: &GlobalOpts) -> Result<()> {
-    let manager = load_manager(
-        global.account.as_deref(),
-        global.config.as_deref(),
-        global.db_passphrase.as_deref(),
-    )?;
+    let manager = load_manager(global)?;
 
     let mut config = manager
         .get_configuration()

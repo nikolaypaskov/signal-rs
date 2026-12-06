@@ -25,11 +25,7 @@ pub struct SearchArgs {
 }
 
 pub async fn execute(args: SearchArgs, global: &GlobalOpts) -> Result<()> {
-    let db = load_database(
-        global.account.as_deref(),
-        global.config.as_deref(),
-        global.db_passphrase.as_deref(),
-    )?;
+    let db = load_database(global)?;
 
     // Optionally search one conversation: a thread id, a phone number or an ACI.
     let thread_id = match args.conversation.as_deref() {

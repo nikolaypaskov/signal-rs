@@ -12,8 +12,8 @@ pub struct GetAttachmentArgs {
     pub key: Option<String>,
 }
 
-pub async fn execute(args: GetAttachmentArgs) -> Result<()> {
-    let _manager = super::load_manager(None, None, None)?;
+pub async fn execute(args: GetAttachmentArgs, global: &super::GlobalOpts) -> Result<()> {
+    let _manager = super::load_manager(global)?;
 
     let output_path = args
         .file

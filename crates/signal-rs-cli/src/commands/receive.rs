@@ -21,11 +21,7 @@ pub struct ReceiveArgs {
 }
 
 pub async fn execute(args: ReceiveArgs, global: &super::GlobalOpts) -> Result<()> {
-    let manager = super::load_manager(
-        global.account.as_deref(),
-        global.config.as_deref(),
-        global.db_passphrase.as_deref(),
-    )?;
+    let manager = super::load_manager(global)?;
 
     use signal_rs_manager::manager::SignalManager;
 

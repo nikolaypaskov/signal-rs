@@ -3,8 +3,8 @@ use color_eyre::Result;
 #[derive(clap::Args)]
 pub struct ListStickerPacksArgs {}
 
-pub async fn execute(_args: ListStickerPacksArgs) -> Result<()> {
-    let manager = super::load_manager_read_only(None, None, None)?;
+pub async fn execute(_args: ListStickerPacksArgs, global: &super::GlobalOpts) -> Result<()> {
+    let manager = super::load_manager_read_only(global)?;
 
     use signal_rs_manager::manager::SignalManager;
 

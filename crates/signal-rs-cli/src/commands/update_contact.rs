@@ -17,11 +17,7 @@ pub struct UpdateContactArgs {
 }
 
 pub async fn execute(args: UpdateContactArgs, global: &GlobalOpts) -> Result<()> {
-    let manager = load_manager(
-        global.account.as_deref(),
-        global.config.as_deref(),
-        global.db_passphrase.as_deref(),
-    )?;
+    let manager = load_manager(global)?;
     let recipient = parse_recipient(&args.recipient);
 
     if let Some(name) = &args.name {

@@ -1,6 +1,9 @@
-use color_eyre::Result;
+use std::path::Path;
 
-use super::{GlobalOpts, data_dir};
+use color_eyre::Result;
+use color_eyre::eyre::eyre;
+
+use super::GlobalOpts;
 
 #[derive(clap::Args)]
 pub struct DeleteLocalAccountDataArgs {
@@ -9,29 +12,12 @@ pub struct DeleteLocalAccountDataArgs {
 }
 
 pub async fn execute(args: DeleteLocalAccountDataArgs, global: &GlobalOpts) -> Result<()> {
-    let dir = global
-        .config
-        .as_ref()
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(data_dir);
-
-    let db_path = if let Some(ref phone) = global.account {
-        let normalized = phone.replace('+', "");
-        dir.join(format!("{normalized}.db"))
-    } else {
-        // Find any .db file
-        let entries = std::fs::read_dir(&dir)
-            .map_err(|e| color_eyre::eyre::eyre!("cannot read directory: {e}"))?;
-        let mut found = None;
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) == Some("db") {
-                found = Some(path);
-                break;
-            }
-        }
-        found.ok_or_else(|| color_eyre::eyre::eyre!("no database found in {}", dir.display()))?
-    };
+    // Never "the only account": deleting needs the account named.
+    let account = global
+        .account
+        .as_deref()
+        .ok_or_else(|| eyre!("name the account to delete with -a <number>"))?;
+    let db_path = global.database_for(account)?;
 
     if !db_path.exists() {
         eprintln!("No database found at {}", db_path.display());
@@ -45,7 +31,7 @@ pub async fn execute(args: DeleteLocalAccountDataArgs, global: &GlobalOpts) -> R
         ))
         .with_default(false)
         .prompt()
-        .map_err(|e| color_eyre::eyre::eyre!("prompt failed: {e}"))?;
+        .map_err(|e| eyre!("prompt failed: {e}"))?;
 
         if !confirm {
             eprintln!("Cancelled.");
@@ -53,9 +39,30 @@ pub async fn execute(args: DeleteLocalAccountDataArgs, global: &GlobalOpts) -> R
         }
     }
 
-    std::fs::remove_file(&db_path)
-        .map_err(|e| color_eyre::eyre::eyre!("failed to delete database: {e}"))?;
-
+    delete_account_files(&db_path)?;
     eprintln!("Local account data deleted: {}", db_path.display());
     Ok(())
+}
+
+/// Delete an account's database with its write-ahead log, shared-memory
+/// and lock files, unless another process is using the account.
+pub(crate) fn delete_account_files(db_path: &Path) -> Result<()> {
+    let lock = signal_rs_store::InstanceLock::acquire(db_path).map_err(|e| eyre!("{e}"))?;
+    for suffix in ["", "-wal", "-shm"] {
+        let mut path = db_path.as_os_str().to_owned();
+        path.push(suffix);
+        remove_if_exists(Path::new(&path))?;
+    }
+    let lock_path = lock.path().to_owned();
+    remove_if_exists(&lock_path)?;
+    drop(lock);
+    Ok(())
+}
+
+fn remove_if_exists(path: &Path) -> Result<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(eyre!("failed to delete {}: {e}", path.display())),
+    }
 }

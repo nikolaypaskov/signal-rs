@@ -6,8 +6,8 @@ pub struct AddStickerPackArgs {
     pub uri: String,
 }
 
-pub async fn execute(args: AddStickerPackArgs) -> Result<()> {
-    let manager = super::load_manager(None, None, None)?;
+pub async fn execute(args: AddStickerPackArgs, global: &super::GlobalOpts) -> Result<()> {
+    let manager = super::load_manager(global)?;
 
     use signal_rs_manager::manager::SignalManager;
 

@@ -522,6 +522,8 @@ pub mod account_keys {
     pub const IS_PRIMARY_DEVICE: &str = "is_primary_device";
     pub const REGISTERED: &str = "registered";
     pub const VERIFICATION_SESSION_ID: &str = "verification_session_id";
+    /// The Signal service the account is on: `live` or `staging`.
+    pub const SERVICE_ENVIRONMENT: &str = "service_environment";
 }
 
 /// Remove a file if it exists.

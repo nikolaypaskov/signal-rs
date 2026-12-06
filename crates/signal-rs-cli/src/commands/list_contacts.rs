@@ -15,11 +15,7 @@ pub struct ListContactsArgs {
 }
 
 pub async fn execute(args: ListContactsArgs, global: &GlobalOpts) -> Result<()> {
-    let manager = load_manager_read_only(
-        global.account.as_deref(),
-        global.config.as_deref(),
-        global.db_passphrase.as_deref(),
-    )?;
+    let manager = load_manager_read_only(global)?;
 
     let mut recipients = manager
         .get_recipients()

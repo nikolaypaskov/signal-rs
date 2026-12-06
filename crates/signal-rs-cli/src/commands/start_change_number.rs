@@ -12,8 +12,8 @@ pub struct StartChangeNumberArgs {
     pub captcha: Option<String>,
 }
 
-pub async fn execute(args: StartChangeNumberArgs) -> Result<()> {
-    let manager = super::load_manager(None, None, None)?;
+pub async fn execute(args: StartChangeNumberArgs, global: &super::GlobalOpts) -> Result<()> {
+    let manager = super::load_manager(global)?;
 
     use signal_rs_manager::manager::SignalManager;
 

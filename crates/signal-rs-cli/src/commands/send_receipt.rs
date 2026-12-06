@@ -12,8 +12,8 @@ pub struct SendReceiptArgs {
     pub receipt_type: String,
 }
 
-pub async fn execute(args: SendReceiptArgs) -> Result<()> {
-    let manager = super::load_manager(None, None, None)?;
+pub async fn execute(args: SendReceiptArgs, global: &super::GlobalOpts) -> Result<()> {
+    let manager = super::load_manager(global)?;
 
     use signal_rs_manager::manager::SignalManager;
 

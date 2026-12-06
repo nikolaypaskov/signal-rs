@@ -3,8 +3,8 @@ use color_eyre::Result;
 #[derive(clap::Args)]
 pub struct SendContactsArgs {}
 
-pub async fn execute(_args: SendContactsArgs) -> Result<()> {
-    let manager = super::load_manager(None, None, None)?;
+pub async fn execute(_args: SendContactsArgs, global: &super::GlobalOpts) -> Result<()> {
+    let manager = super::load_manager(global)?;
 
     use signal_rs_manager::manager::SignalManager;
 

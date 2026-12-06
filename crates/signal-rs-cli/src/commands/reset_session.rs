@@ -10,11 +10,7 @@ pub struct ResetSessionArgs {
 }
 
 pub async fn execute(args: ResetSessionArgs, global: &GlobalOpts) -> Result<()> {
-    let db = super::load_database(
-        global.account.as_deref(),
-        global.config.as_deref(),
-        global.db_passphrase.as_deref(),
-    )?;
+    let db = super::load_database(global)?;
 
     if !args.yes {
         let confirm = inquire::Confirm::new(
@@ -36,11 +32,7 @@ pub async fn execute(args: ResetSessionArgs, global: &GlobalOpts) -> Result<()> 
     eprintln!("All sessions and pre-keys purged.");
 
     // Re-upload fresh pre-keys to the server so contacts can reach us.
-    let manager = super::load_manager(
-        global.account.as_deref(),
-        global.config.as_deref(),
-        global.db_passphrase.as_deref(),
-    )?;
+    let manager = super::load_manager(global)?;
 
     let http = manager.context().service.get_http()?;
     let keys_api = signal_rs_service::api::keys::KeysApi::new(&http);

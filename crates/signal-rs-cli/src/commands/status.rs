@@ -8,11 +8,7 @@ use super::{GlobalOpts, load_database};
 pub struct StatusArgs {}
 
 pub async fn execute(_args: StatusArgs, global: &GlobalOpts) -> Result<()> {
-    let db = load_database(
-        global.account.as_deref(),
-        global.config.as_deref(),
-        global.db_passphrase.as_deref(),
-    )?;
+    let db = load_database(global)?;
 
     println!("Account Status");
     println!("{}", "-".repeat(40));

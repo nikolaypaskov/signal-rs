@@ -6,8 +6,8 @@ pub struct SetPinArgs {
     pub pin: String,
 }
 
-pub async fn execute(args: SetPinArgs) -> Result<()> {
-    let manager = super::load_manager(None, None, None)?;
+pub async fn execute(args: SetPinArgs, global: &super::GlobalOpts) -> Result<()> {
+    let manager = super::load_manager(global)?;
 
     // PIN validation: must be at least 4 digits
     if args.pin.len() < 4 {

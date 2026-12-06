@@ -1,10 +1,8 @@
-use std::path::PathBuf;
-
 use color_eyre::Result;
 
 use signal_rs_manager::context::Context;
 use signal_rs_manager::manager::{ManagerImpl, SignalManager};
-use signal_rs_service::config::{ServiceConfig, ServiceEnvironment};
+use signal_rs_service::config::ServiceConfig;
 use signal_rs_store::Database;
 use signal_rs_store::passphrase;
 
@@ -16,56 +14,38 @@ pub struct VerifyArgs {
     #[arg(long, help = "Registration lock PIN")]
     pub pin: Option<String>,
 
-    #[arg(short, long, help = "Account phone number")]
+    #[arg(short, long, help = "Account phone number (the same as the global -a)")]
     pub phone: Option<String>,
 }
 
-pub async fn execute(args: VerifyArgs) -> Result<()> {
-    // Find account database
-    let data_dir = directories::ProjectDirs::from("org", "signal-rs", "signal-rs")
-        .map(|d| d.data_dir().to_path_buf())
-        .unwrap_or_else(|| PathBuf::from(".signal-rs"));
-
-    // Find existing database - either use --phone to locate, or find the only one
-    let db_path = if let Some(phone) = &args.phone {
-        data_dir.join(format!("{}.db", phone.replace('+', "")))
-    } else {
-        // Look for any .db file
-        let entries: Vec<_> = std::fs::read_dir(&data_dir)
-            .map_err(|e| color_eyre::eyre::eyre!("failed to read data dir: {e}"))?
-            .filter_map(|e| e.ok())
-            .filter(|e| e.path().extension().map(|ext| ext == "db").unwrap_or(false))
-            .collect();
-
-        match entries.len() {
-            0 => {
-                return Err(color_eyre::eyre::eyre!(
-                    "no account found - run `signal-rs register` first"
-                ));
-            }
-            1 => entries[0].path(),
-            _ => {
-                return Err(color_eyre::eyre::eyre!(
-                    "multiple accounts found - use --phone to specify"
-                ));
-            }
+pub async fn execute(args: VerifyArgs, global: &super::GlobalOpts) -> Result<()> {
+    let db_path = match (&args.phone, &global.account) {
+        (Some(phone), Some(account)) if phone != account => {
+            return Err(color_eyre::eyre::eyre!(
+                "two numbers given (--phone {phone} and -a {account}); give one"
+            ));
         }
+        (Some(phone), _) => {
+            let path = global.database_for(phone)?;
+            if !path.exists() {
+                return Err(color_eyre::eyre::eyre!(
+                    "no account database at {} - run `signal-rs register` first",
+                    path.display()
+                ));
+            }
+            path
+        }
+        (None, _) => global.account_database()?,
     };
 
-    if !db_path.exists() {
-        return Err(color_eyre::eyre::eyre!(
-            "no account database found at {} - run `signal-rs register` first",
-            db_path.display()
-        ));
-    }
-
-    let passphrase = passphrase::resolve_passphrase(None)
+    let passphrase = passphrase::resolve_passphrase(global.db_passphrase.as_deref())
         .map_err(|e| color_eyre::eyre::eyre!("passphrase resolution failed: {e}"))?;
 
     let store = Database::open_exclusive(&db_path, &passphrase)
         .map_err(|e| color_eyre::eyre::eyre!("failed to open database: {e}"))?;
 
-    let config = ServiceConfig::from_env(ServiceEnvironment::Production);
+    let environment = super::account_environment(&store, global.service_environment, false)?;
+    let config = ServiceConfig::from_env(environment);
     let context = Context::unauthenticated(config, store);
     let manager = ManagerImpl::new(context);
 

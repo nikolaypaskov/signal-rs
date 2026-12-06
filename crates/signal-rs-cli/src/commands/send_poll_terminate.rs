@@ -12,8 +12,8 @@ pub struct SendPollTerminateArgs {
     pub poll_id: u64,
 }
 
-pub async fn execute(args: SendPollTerminateArgs) -> Result<()> {
-    let manager = super::load_manager(None, None, None)?;
+pub async fn execute(args: SendPollTerminateArgs, global: &super::GlobalOpts) -> Result<()> {
+    let manager = super::load_manager(global)?;
 
     use signal_rs_manager::manager::SignalManager;
 

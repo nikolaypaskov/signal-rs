@@ -1,10 +1,8 @@
-use std::path::PathBuf;
-
 use color_eyre::Result;
 
 use signal_rs_manager::context::Context;
 use signal_rs_manager::manager::{ManagerImpl, SignalManager};
-use signal_rs_service::config::{ServiceConfig, ServiceEnvironment};
+use signal_rs_service::config::ServiceConfig;
 use signal_rs_store::Database;
 use signal_rs_store::passphrase;
 
@@ -23,10 +21,7 @@ pub async fn execute(args: LinkArgs, global: &super::GlobalOpts) -> Result<()> {
             .unwrap_or_else(|_| "signal-rs".to_string())
     };
 
-    // Create data directory
-    let data_dir = directories::ProjectDirs::from("org", "signal-rs", "signal-rs")
-        .map(|d| d.data_dir().to_path_buf())
-        .unwrap_or_else(|| PathBuf::from(".signal-rs"));
+    let data_dir = global.data_dir();
 
     signal_rs_store::files::create_private_dir(&data_dir)?;
     let db_path = data_dir.join("linked-device.db");
@@ -42,7 +37,8 @@ pub async fn execute(args: LinkArgs, global: &super::GlobalOpts) -> Result<()> {
     let store = Database::open_exclusive(&db_path, &pp)
         .map_err(|e| color_eyre::eyre::eyre!("failed to open database: {e}"))?;
 
-    let config = ServiceConfig::from_env(ServiceEnvironment::Production);
+    let environment = super::account_environment(&store, global.service_environment, true)?;
+    let config = ServiceConfig::from_env(environment);
     let context = Context::unauthenticated(config, store);
     let manager = ManagerImpl::new(context);
 
@@ -62,7 +58,7 @@ pub async fn execute(args: LinkArgs, global: &super::GlobalOpts) -> Result<()> {
     drop(manager);
 
     // Rename the db file to use the phone number
-    let new_db_path = data_dir.join(format!("{}.db", phone_number.replace('+', "")));
+    let new_db_path = global.database_for(&phone_number)?;
     if db_path != new_db_path {
         // Also rename WAL and SHM files if they exist
         let wal_path = db_path.with_extension("db-wal");
