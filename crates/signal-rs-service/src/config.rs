@@ -216,9 +216,7 @@ impl ServiceConfig {
     /// `~/.config/signal-rs/config.toml`. Then applies environment variable
     /// overrides on top.
     pub fn load() -> Self {
-        let file_path = std::env::var("SIGNAL_RS_CONFIG").ok().map(std::path::PathBuf::from).or_else(|| {
-            dirs_config_path()
-        });
+        let file_path = std::env::var("SIGNAL_RS_CONFIG").ok().map(std::path::PathBuf::from).or_else(dirs_config_path);
 
         let mut config = if let Some(path) = file_path {
             match Self::from_toml(&path) {
