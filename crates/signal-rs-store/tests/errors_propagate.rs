@@ -39,11 +39,7 @@ fn protocol_lookups_report_failures() {
     let key = IdentityKeyPair::generate().public_key().clone();
     assert!(
         without("identity")
-            .is_trusted_identity(
-                &address,
-                &key,
-                signal_rs_protocol::TrustLevel::TrustedUnverified
-            )
+            .is_trusted_identity(&address, &key, signal_rs_protocol::Direction::Receiving)
             .is_err()
     );
     assert!(

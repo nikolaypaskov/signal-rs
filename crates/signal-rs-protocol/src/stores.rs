@@ -8,7 +8,7 @@
 
 use crate::address::ProtocolAddress;
 use crate::error::ProtocolError;
-use crate::identity::{IdentityKey, IdentityKeyPair, TrustLevel};
+use crate::identity::{IdentityKey, IdentityKeyPair};
 use crate::keys::{
     KyberPreKeyId, KyberPreKeyRecord, PreKeyId, PreKeyRecord, SignedPreKeyId, SignedPreKeyRecord,
 };
@@ -20,6 +20,15 @@ use crate::types::DeviceId;
 // IdentityKeyStore
 // ---------------------------------------------------------------------------
 
+/// Which way a message is going, for trust decisions (as in libsignal).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    /// We are about to encrypt to this identity.
+    Sending,
+    /// We are about to accept a message from this identity.
+    Receiving,
+}
+
 /// Persistence for identity keys and trust decisions.
 pub trait IdentityKeyStore {
     /// Return the local identity key pair.
@@ -30,6 +39,11 @@ pub trait IdentityKeyStore {
 
     /// Save or update the identity key for a remote address.
     ///
+    /// A first key is stored as [`TrustLevel::TrustedUnverified`](crate::TrustLevel::TrustedUnverified) (trust on
+    /// first use). A key that replaces a different one is stored as
+    /// [`TrustLevel::Untrusted`](crate::TrustLevel::Untrusted), whatever the old key's level was, and must
+    /// be accepted again. Saving the key already stored changes nothing.
+    ///
     /// Returns `true` if an existing key was replaced (i.e. the identity changed).
     fn save_identity(
         &self,
@@ -37,12 +51,21 @@ pub trait IdentityKeyStore {
         identity: &IdentityKey,
     ) -> Result<bool, ProtocolError>;
 
-    /// Check whether the given identity key is trusted for the specified address.
+    /// Check whether the given identity key is trusted for the specified
+    /// address, for a message going in `direction`.
+    ///
+    /// - No key stored yet: trusted (trust on first use), in both directions.
+    /// - A different key stored: not trusted, in both directions.
+    /// - This key stored: trusted for receiving; for sending, only if its
+    ///   level is not [`TrustLevel::Untrusted`](crate::TrustLevel::Untrusted) (a changed key must be
+    ///   accepted before we send to it).
+    ///
+    /// A failure to look the key up is an error, never "trusted".
     fn is_trusted_identity(
         &self,
         address: &ProtocolAddress,
         identity: &IdentityKey,
-        trust_level: TrustLevel,
+        direction: Direction,
     ) -> Result<bool, ProtocolError>;
 
     /// Retrieve the stored identity key for a remote address, if any.

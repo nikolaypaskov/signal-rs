@@ -268,7 +268,7 @@ impl IdentityKeyPair {
 /// The trust level for a remote identity key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TrustLevel {
-    /// The identity is not trusted (e.g. first seen, not verified).
+    /// The key replaced an earlier one and has not been accepted yet.
     Untrusted,
     /// The identity has been accepted but not explicitly verified.
     TrustedUnverified,
