@@ -15,7 +15,7 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 license = "AGPL-3.0-only"
 description = "An experimental Signal messenger client written in Rust"
 repository = "https://github.com/nikolaypaskov/signal-rs"
@@ -43,7 +43,7 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-
 tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
 
 # Storage
-rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl", "blob"] }
+rusqlite = { version = "0.43", features = ["bundled-sqlcipher-vendored-openssl", "blob"] }
 libc = "0.2"
 zeroize = "1"
 

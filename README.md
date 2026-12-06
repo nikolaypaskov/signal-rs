@@ -69,7 +69,7 @@ signal-rs workspace (8 crates)
 
 ## Prerequisites
 
-- Rust 1.88 or newer (edition 2024): install with [rustup](https://rustup.rs)
+- Rust 1.89 or newer (edition 2024): install with [rustup](https://rustup.rs)
 - A C compiler (for the bundled SQLCipher and OpenSSL)
   - macOS: `xcode-select --install`
   - Ubuntu/Debian: `apt install build-essential`

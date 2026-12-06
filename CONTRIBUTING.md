@@ -6,7 +6,7 @@ Thanks for your interest in contributing!
 
 See the [Prerequisites](README.md#prerequisites) section in the README for required system dependencies.
 
-The supported Rust version is 1.88 (`rust-version` in `Cargo.toml`); CI builds with it. `Cargo.lock` is committed, so pass `--locked`.
+The supported Rust version is 1.89 (`rust-version` in `Cargo.toml`); CI builds with it. `Cargo.lock` is committed, so pass `--locked`.
 
 CI runs these checks on every pull request. Run them before you open one:
 
@@ -23,7 +23,7 @@ CI also runs clippy on the latest stable Rust. That job does not block a merge, 
 ## Dependencies
 
 - Add or update a dependency in `[workspace.dependencies]` of the root `Cargo.toml`, and refer to it from crates with `workspace = true`.
-- Update `Cargo.lock` in the same pull request. The resolver picks versions that support Rust 1.88.
+- Update `Cargo.lock` in the same pull request. The resolver picks versions that support Rust 1.89.
 - `deny.toml` lists the security advisories that cannot be fixed yet, each with its reason. Do not add an entry without one.
 
 ## Code style
