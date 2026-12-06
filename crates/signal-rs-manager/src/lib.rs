@@ -19,4 +19,5 @@ pub mod error;
 pub mod helpers;
 pub mod jobs;
 pub mod manager;
+pub mod text;
 pub mod types;

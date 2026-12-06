@@ -195,8 +195,14 @@ fn make_tls_connector() -> tokio_tungstenite::Connector {
         roots.add(cert).ok();
     }
 
-    // Also add system native certs for CDN/other endpoints.
-    for cert in rustls_native_certs::load_native_certs().expect("could not load native certs") {
+    // Also add system native certs for CDN/other endpoints. A system
+    // certificate that fails to load is skipped, not fatal: Signal's root
+    // above is the one the chat connection needs.
+    let native = rustls_native_certs::load_native_certs();
+    for error in &native.errors {
+        tracing::warn!(%error, "could not load a system root certificate");
+    }
+    for cert in native.certs {
         roots.add(cert).ok();
     }
 

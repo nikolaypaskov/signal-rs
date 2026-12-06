@@ -812,11 +812,7 @@ impl App {
                 if let Some(chat) = &self.state.active_chat {
                     let idx = self.state.selected_message_index;
                     if let Some(msg) = chat.messages.get(idx) {
-                        let preview = if msg.body.len() > 50 {
-                            format!("{}...", &msg.body[..47])
-                        } else {
-                            msg.body.clone()
-                        };
+                        let preview = signal_rs_manager::text::ellipsize(&msg.body, 50);
                         self.state.set_reply_to(ReplyContext {
                             message_id: msg.db_id.unwrap_or(0),
                             sender_name: msg.sender.clone(),
@@ -832,11 +828,7 @@ impl App {
                     let idx = self.state.selected_message_index;
                     if idx < chat.messages.len() {
                         let preview = &chat.messages[idx].body;
-                        let short = if preview.len() > 40 {
-                            format!("{}...", &preview[..37])
-                        } else {
-                            preview.clone()
-                        };
+                        let short = signal_rs_manager::text::ellipsize(preview, 40);
                         self.state.show_confirm(
                             format!("Delete message \"{short}\"?"),
                             ConfirmAction::DeleteMessage(idx),
@@ -980,11 +972,7 @@ impl App {
                 if let Some(chat) = &self.state.active_chat {
                     let idx = self.state.selected_message_index;
                     if let Some(msg) = chat.messages.get(idx) {
-                        let preview = if msg.body.len() > 20 {
-                            format!("{}...", &msg.body[..17])
-                        } else {
-                            msg.body.clone()
-                        };
+                        let preview = signal_rs_manager::text::ellipsize(&msg.body, 20);
                         self.state.show_notification(
                             format!("Reacted {c} to \"{preview}\""),
                             crate::state::app_state::NotificationLevel::Info,
@@ -1041,11 +1029,7 @@ impl App {
                             if let Some(chat) = &self.state.active_chat {
                                 let idx = self.state.selected_message_index;
                                 if let Some(msg) = chat.messages.get(idx) {
-                                    let preview = if msg.body.len() > 50 {
-                                        format!("{}...", &msg.body[..47])
-                                    } else {
-                                        msg.body.clone()
-                                    };
+                                    let preview = signal_rs_manager::text::ellipsize(&msg.body, 50);
                                     self.state.set_reply_to(ReplyContext {
                                         message_id: msg.db_id.unwrap_or(0),
                                         sender_name: msg.sender.clone(),
@@ -1078,11 +1062,7 @@ impl App {
                                 let idx = self.state.selected_message_index;
                                 if idx < chat.messages.len() {
                                     let preview = &chat.messages[idx].body;
-                                    let short = if preview.len() > 40 {
-                                        format!("{}...", &preview[..37])
-                                    } else {
-                                        preview.clone()
-                                    };
+                                    let short = signal_rs_manager::text::ellipsize(preview, 40);
                                     self.state.show_confirm(
                                         format!("Delete message \"{short}\"?"),
                                         ConfirmAction::DeleteMessage(idx),
@@ -1226,11 +1206,7 @@ impl App {
                             };
 
                             let body = msg.body.clone().unwrap_or_default();
-                            let preview = if body.len() > 60 {
-                                format!("{}...", &body[..57])
-                            } else {
-                                body
-                            };
+                            let preview = signal_rs_manager::text::ellipsize(&body, 60);
 
                             results.push(SearchResult::Message {
                                 thread_id: msg.thread_id,
