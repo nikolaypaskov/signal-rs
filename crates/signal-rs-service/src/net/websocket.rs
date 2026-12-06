@@ -10,17 +10,19 @@
 //! - Provisioning:    `wss://chat.signal.org/v1/websocket/provisioning/`
 
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use futures::stream::{SplitSink, SplitStream};
 use futures::{SinkExt, StreamExt};
 use prost::Message;
 use tokio::net::TcpStream;
-use tokio::sync::{Mutex, mpsc, oneshot};
+use tokio::sync::{Mutex, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use tracing::{debug, info, trace, warn};
 
@@ -45,7 +47,10 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Timeout for receiving a pong response to a keepalive ping.
 const PONG_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Maximum number of reconnection attempts before returning a fatal error.
+/// How long closing may take before the connection is simply dropped.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Maximum number of reconnection attempts before giving up.
 const MAX_RECONNECT_ATTEMPTS: u32 = 10;
 
 /// Base delay for exponential backoff (doubles each attempt).
@@ -53,6 +58,10 @@ const RECONNECT_BASE_DELAY: Duration = Duration::from_secs(1);
 
 /// Maximum delay between reconnection attempts (cap for exponential backoff).
 const RECONNECT_MAX_DELAY: Duration = Duration::from_secs(60);
+
+/// The close code the server sends when another connection with the same
+/// credentials replaced this one.
+const CONNECTED_ELSEWHERE: u16 = 4409;
 
 type WsSink = SplitSink<WebSocketStream<MaybeTlsStream<TcpStream>>, WsMessage>;
 type WsStream = SplitStream<WebSocketStream<MaybeTlsStream<TcpStream>>>;
@@ -94,62 +103,115 @@ pub enum WebSocketState {
     Connected,
     /// The connection is being gracefully closed.
     Disconnecting,
-    /// The connection is closed.
+    /// The connection is closed for good; see [`SignalWebSocket::receive_request`]
+    /// for why.
     Disconnected,
 }
 
+/// Why a connection ended for good.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum End {
+    /// We closed it, or its owner was dropped.
+    Closed,
+    /// The server closed it with 4409: another connection replaced it.
+    ConnectedElsewhere,
+    /// The server refused the credentials (401 on the upgrade).
+    Unauthorized,
+    /// The server refused the request (403 on the upgrade).
+    Forbidden,
+    /// The server refused the upgrade with another client error.
+    Rejected(u16),
+    /// Reconnecting failed too many times.
+    GaveUp(String),
+}
+
+impl End {
+    fn error(&self) -> ServiceError {
+        match self {
+            End::Closed => ServiceError::WebSocket("connection closed".into()),
+            End::ConnectedElsewhere => ServiceError::ConnectedElsewhere,
+            End::Unauthorized => ServiceError::Unauthorized,
+            End::Forbidden => ServiceError::Forbidden,
+            End::Rejected(code) => ServiceError::Http(*code, "WebSocket upgrade refused".into()),
+            End::GaveUp(last) => ServiceError::WebSocket(format!(
+                "gave up reconnecting after {MAX_RECONNECT_ATTEMPTS} attempts: {last}"
+            )),
+        }
+    }
+
+    /// How a failed connection attempt ends the socket, if it does: an
+    /// error retrying cannot fix.
+    fn from_connect_error(error: &ServiceError) -> Option<Self> {
+        match error {
+            ServiceError::Unauthorized => Some(End::Unauthorized),
+            ServiceError::Forbidden => Some(End::Forbidden),
+            ServiceError::Http(code, _)
+                if (400..500).contains(code) && ![408, 429].contains(code) =>
+            {
+                Some(End::Rejected(*code))
+            }
+            _ => None,
+        }
+    }
+}
+
 /// Pending response map: maps request IDs to oneshot senders.
-type PendingMap = Arc<Mutex<HashMap<u64, oneshot::Sender<WebSocketResponseMessage>>>>;
+type PendingMap = Arc<StdMutex<HashMap<u64, oneshot::Sender<WebSocketResponseMessage>>>>;
+
+/// Removes a request from the pending map however its wait ends.
+struct PendingGuard<'a> {
+    pending: &'a PendingMap,
+    id: u64,
+}
+
+impl Drop for PendingGuard<'_> {
+    fn drop(&mut self) {
+        self.pending.lock().unwrap().remove(&self.id);
+    }
+}
 
 /// A WebSocket connection to the Signal service.
 ///
-/// Uses a background task for reading/writing frames and correlating
-/// request/response messages by ID. Supports automatic reconnection
-/// with exponential backoff when the connection drops.
+/// A background task reads and writes frames, correlates responses with
+/// requests, sends keepalives and reconnects with exponential backoff when
+/// the connection drops. It stops for good when:
+///
+/// - [`SignalWebSocket::close`] is called or the value is dropped;
+/// - the server closes with 4409 (another connection replaced this one);
+/// - the server refuses the upgrade with 401, 403 or another client error;
+/// - reconnecting fails too many times.
+///
+/// Reading never waits for the consumer: requests from the server queue up
+/// until [`SignalWebSocket::receive_request`] takes them, so a slow consumer
+/// does not stall keepalives.
 pub struct SignalWebSocket {
     /// Channel for sending outgoing frames.
     write_tx: mpsc::Sender<Vec<u8>>,
     /// Pending request/response correlation map.
     pending: PendingMap,
     /// Channel for receiving server-push requests.
-    incoming_rx: Mutex<mpsc::Receiver<WebSocketIncomingRequest>>,
+    incoming_rx: Mutex<mpsc::UnboundedReceiver<WebSocketIncomingRequest>>,
     /// Atomic counter for generating request IDs.
     next_id: AtomicU64,
-    /// Background task handle.
-    _task: JoinHandle<()>,
-    /// Current connection state, shared with the background task.
-    state: Arc<std::sync::atomic::AtomicU8>,
-}
-
-/// Map `WebSocketState` to a u8 for atomic storage.
-impl WebSocketState {
-    fn as_u8(self) -> u8 {
-        match self {
-            WebSocketState::Connecting => 0,
-            WebSocketState::Connected => 1,
-            WebSocketState::Disconnecting => 2,
-            WebSocketState::Disconnected => 3,
-        }
-    }
-
-    fn from_u8(v: u8) -> Self {
-        match v {
-            0 => WebSocketState::Connecting,
-            1 => WebSocketState::Connected,
-            2 => WebSocketState::Disconnecting,
-            _ => WebSocketState::Disconnected,
-        }
-    }
+    /// The background task.
+    task: JoinHandle<()>,
+    /// Current connection state, set by the background task.
+    state: watch::Receiver<WebSocketState>,
+    /// Set to ask the background task to close. Dropping it, with the
+    /// socket, asks the same: the task sends a close frame and stops,
+    /// whatever it was doing (even waiting to reconnect).
+    close: watch::Sender<bool>,
+    /// Why the connection ended, once it has.
+    end: Arc<StdMutex<Option<End>>>,
 }
 
 /// Perform a single WebSocket connection attempt with a timeout.
-///
-/// Accepts either a plain URL string or a URL with an `Authorization` header
-/// already attached (via `IntoClientRequest`).
 async fn connect_once(
-    request: impl tokio_tungstenite::tungstenite::client::IntoClientRequest + Unpin,
+    request: tokio_tungstenite::tungstenite::http::Request<()>,
     tls: &Arc<rustls::ClientConfig>,
 ) -> std::result::Result<WebSocketStream<MaybeTlsStream<TcpStream>>, ServiceError> {
+    use tokio_tungstenite::tungstenite::Error as WsError;
+
     let connector = tokio_tungstenite::Connector::Rustls(Arc::clone(tls));
     let result = tokio::time::timeout(
         CONNECT_TIMEOUT,
@@ -159,14 +221,16 @@ async fn connect_once(
 
     match result {
         Ok(Ok((ws_stream, response))) => {
-            debug!(
-                status = %response.status(),
-                "WebSocket upgrade response"
-            );
+            debug!(status = %response.status(), "WebSocket upgrade response");
             Ok(ws_stream)
         }
+        Ok(Err(WsError::Http(response))) => Err(match response.status().as_u16() {
+            401 => ServiceError::Unauthorized,
+            403 => ServiceError::Forbidden,
+            code => ServiceError::Http(code, "WebSocket upgrade refused".into()),
+        }),
         Ok(Err(e)) => Err(ServiceError::WebSocket(format!("connection failed: {e}"))),
-        Err(_) => Err(ServiceError::WebSocket("connection timed out".to_string())),
+        Err(_) => Err(ServiceError::Timeout),
     }
 }
 
@@ -176,13 +240,39 @@ fn backoff_delay(attempt: u32) -> Duration {
     delay.min(RECONNECT_MAX_DELAY)
 }
 
-/// Reason why the connection loop exited.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DisconnectReason {
-    /// Server sent close code 4409 "Connected elsewhere".
-    ConnectedElsewhere,
-    /// Any other disconnect (error, normal close, pong timeout, etc.).
-    Other,
+/// Build the upgrade request, with an `Authorization` header when there are
+/// credentials. Credentials without a user name or password are an error,
+/// not a reason to connect unauthenticated.
+fn build_request(
+    url: &str,
+    credentials: Option<&ServiceCredentials>,
+) -> Result<tokio_tungstenite::tungstenite::http::Request<()>> {
+    use base64::Engine as _;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    use tokio_tungstenite::tungstenite::http::HeaderValue;
+
+    let mut request = url
+        .into_client_request()
+        .map_err(|e| ServiceError::WebSocket(format!("failed to build request: {e}")))?;
+
+    if let Some(creds) = credentials {
+        let username = creds
+            .username()
+            .ok_or(ServiceError::IncompleteCredentials("no account identifier"))?;
+        let password = creds
+            .password
+            .as_ref()
+            .ok_or(ServiceError::IncompleteCredentials("no password"))?;
+        let auth_value =
+            base64::engine::general_purpose::STANDARD.encode(format!("{username}:{password}"));
+        request.headers_mut().insert(
+            "Authorization",
+            HeaderValue::from_str(&format!("Basic {auth_value}"))
+                .map_err(|e| ServiceError::WebSocket(format!("invalid auth header: {e}")))?,
+        );
+    }
+
+    Ok(request)
 }
 
 impl SignalWebSocket {
@@ -191,63 +281,69 @@ impl SignalWebSocket {
     ///
     /// If credentials are provided, an `Authorization: Basic` header is included
     /// in the WebSocket upgrade request (this is how Signal-Server authenticates).
-    /// The initial connection uses a 30-second timeout.
     pub async fn connect(
         config: &ServiceConfig,
         path: &str,
         credentials: Option<&ServiceCredentials>,
     ) -> Result<Self> {
         let url = config.ws_url(path);
-        let url = url.as_str();
         let tls = crate::net::tls::client_config(config)?;
-        let authenticated = credentials.is_some();
-        debug!(url = %url, authenticated, "connecting WebSocket");
+        debug!(url = %url, authenticated = credentials.is_some(), "connecting WebSocket");
 
-        let request = Self::build_request(url, credentials)?;
-        let reconnect_url = url.to_string();
-        let reconnect_creds = credentials.cloned();
-
+        let request = build_request(&url, credentials)?;
         let ws_stream = connect_once(request, &tls).await?;
-
         debug!("WebSocket connected");
 
-        let (write, read) = ws_stream.split();
-
         let (write_tx, write_rx) = mpsc::channel::<Vec<u8>>(64);
-        let (incoming_tx, incoming_rx) = mpsc::channel::<WebSocketIncomingRequest>(64);
-        let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
-        let state = Arc::new(std::sync::atomic::AtomicU8::new(
-            WebSocketState::Connected.as_u8(),
-        ));
+        let (incoming_tx, incoming_rx) = mpsc::unbounded_channel();
+        let pending: PendingMap = Arc::new(StdMutex::new(HashMap::new()));
+        let (state_tx, state_rx) = watch::channel(WebSocketState::Connected);
+        let (close_tx, close_rx) = watch::channel(false);
+        let end = Arc::new(StdMutex::new(None));
 
-        let task = tokio::spawn(Self::background_loop(
-            write,
-            read,
+        let driver = Driver {
+            url,
+            credentials: credentials.cloned(),
+            tls,
             write_rx,
             incoming_tx,
-            Arc::clone(&pending),
-            Arc::clone(&state),
-            reconnect_url,
-            reconnect_creds,
-            tls,
-        ));
+            pending: Arc::clone(&pending),
+            state: state_tx,
+            close: close_rx,
+            end: Arc::clone(&end),
+        };
+        let task = tokio::spawn(driver.run(ws_stream));
 
         Ok(Self {
             write_tx,
             pending,
             incoming_rx: Mutex::new(incoming_rx),
             next_id: AtomicU64::new(1),
-            _task: task,
-            state,
+            task,
+            state: state_rx,
+            close: close_tx,
+            end,
         })
     }
 
     /// Return the current connection state.
     pub fn state(&self) -> WebSocketState {
-        WebSocketState::from_u8(self.state.load(Ordering::SeqCst))
+        *self.state.borrow()
+    }
+
+    /// The error that describes why the connection ended.
+    fn end_error(&self) -> ServiceError {
+        self.end
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(End::error)
+            .unwrap_or_else(|| ServiceError::WebSocket("connection closed".into()))
     }
 
     /// Send a request over the WebSocket and wait for the matching response.
+    ///
+    /// Fails at once if the connection drops before the response arrives.
     pub async fn send_request(
         &self,
         verb: &str,
@@ -257,349 +353,285 @@ impl SignalWebSocket {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
 
         let (tx, rx) = oneshot::channel();
-        {
-            let mut pending = self.pending.lock().await;
-            pending.insert(id, tx);
-        }
-
-        let request = WebSocketRequestMessage {
-            verb: Some(verb.to_string()),
-            path: Some(path.to_string()),
-            body,
-            headers: Vec::new(),
-            id: Some(id),
+        self.pending.lock().unwrap().insert(id, tx);
+        let _guard = PendingGuard {
+            pending: &self.pending,
+            id,
         };
 
         let msg = WebSocketMessage {
             r#type: Some(web_socket_message::Type::Request as i32),
-            request: Some(request),
+            request: Some(WebSocketRequestMessage {
+                verb: Some(verb.to_string()),
+                path: Some(path.to_string()),
+                body,
+                headers: Vec::new(),
+                id: Some(id),
+            }),
             response: None,
         };
-
-        let encoded = msg.encode_to_vec();
         self.write_tx
-            .send(encoded)
+            .send(msg.encode_to_vec())
             .await
-            .map_err(|_| ServiceError::WebSocket("write channel closed".into()))?;
+            .map_err(|_| self.end_error())?;
 
-        let response = tokio::time::timeout(REQUEST_TIMEOUT, rx)
-            .await
-            .map_err(|_| ServiceError::Timeout)?
-            .map_err(|_| ServiceError::WebSocket("response channel dropped".into()))?;
-
-        Ok(response)
+        match tokio::time::timeout(REQUEST_TIMEOUT, rx).await {
+            Ok(Ok(response)) => Ok(response),
+            Ok(Err(_)) => Err(match self.state() {
+                WebSocketState::Disconnected => self.end_error(),
+                _ => ServiceError::WebSocket("connection lost before the response".into()),
+            }),
+            Err(_) => Err(ServiceError::Timeout),
+        }
     }
 
     /// Receive a server-push request (e.g., provisioning UUID or envelope).
+    ///
+    /// Requests that arrived before the connection ended are still returned;
+    /// after them, the error says why it ended (for example
+    /// [`ServiceError::ConnectedElsewhere`] or [`ServiceError::Unauthorized`]).
     pub async fn receive_request(&self) -> Result<WebSocketIncomingRequest> {
         let mut rx = self.incoming_rx.lock().await;
-        rx.recv()
-            .await
-            .ok_or_else(|| ServiceError::WebSocket("incoming channel closed".into()))
+        rx.recv().await.ok_or_else(|| self.end_error())
     }
 
     /// Send a response to a server-push request (acknowledgment).
     pub async fn send_response(&self, request_id: u64, status: u32) -> Result<()> {
-        let response = ProtoResponse {
-            id: Some(request_id),
-            status: Some(status),
-            message: Some("OK".to_string()),
-            headers: Vec::new(),
-            body: None,
-        };
-
         let msg = WebSocketMessage {
             r#type: Some(web_socket_message::Type::Response as i32),
             request: None,
-            response: Some(response),
+            response: Some(ProtoResponse {
+                id: Some(request_id),
+                status: Some(status),
+                message: Some("OK".to_string()),
+                headers: Vec::new(),
+                body: None,
+            }),
         };
-
-        let encoded = msg.encode_to_vec();
         self.write_tx
-            .send(encoded)
+            .send(msg.encode_to_vec())
             .await
-            .map_err(|_| ServiceError::WebSocket("write channel closed".into()))?;
-
-        Ok(())
+            .map_err(|_| self.end_error())
     }
 
-    /// Gracefully close the WebSocket connection.
+    /// Close the connection: send a close frame, stop reconnecting, and
+    /// wait (up to five seconds) for the background task to finish.
     pub async fn close(&self) -> Result<()> {
-        self.state
-            .store(WebSocketState::Disconnecting.as_u8(), Ordering::SeqCst);
-        // Drop the write channel; the background task will detect this and shut down
-        drop(self.write_tx.clone());
+        self.close.send_replace(true);
+        let mut state = self.state.clone();
+        let closed = state.wait_for(|s| *s == WebSocketState::Disconnected);
+        if tokio::time::timeout(CLOSE_TIMEOUT, closed).await.is_err() {
+            self.task.abort();
+        }
         Ok(())
     }
+}
 
-    /// Build an authenticated WebSocket request for (re)connection.
-    fn build_request(
-        url: &str,
-        credentials: Option<&ServiceCredentials>,
-    ) -> std::result::Result<tokio_tungstenite::tungstenite::http::Request<()>, ServiceError> {
-        use base64::Engine as _;
-        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-        use tokio_tungstenite::tungstenite::http::HeaderValue;
+/// How one connection ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Disconnect {
+    /// Asked to close, or the owner is gone.
+    Closing,
+    /// The server closed with 4409.
+    ConnectedElsewhere,
+    /// Anything else: an error, a close from the server, a pong timeout.
+    Lost,
+}
 
-        let mut request = url
-            .into_client_request()
-            .map_err(|e| ServiceError::WebSocket(format!("failed to build request: {e}")))?;
+/// The background task: owns the connection and reconnects it.
+struct Driver {
+    url: String,
+    credentials: Option<ServiceCredentials>,
+    tls: Arc<rustls::ClientConfig>,
+    write_rx: mpsc::Receiver<Vec<u8>>,
+    incoming_tx: mpsc::UnboundedSender<WebSocketIncomingRequest>,
+    pending: PendingMap,
+    state: watch::Sender<WebSocketState>,
+    close: watch::Receiver<bool>,
+    end: Arc<StdMutex<Option<End>>>,
+}
 
-        if let Some(creds) = credentials
-            && let (Some(username), Some(password)) = (creds.username(), creds.password.as_ref())
-        {
-            let auth_value =
-                base64::engine::general_purpose::STANDARD.encode(format!("{username}:{password}"));
-            request.headers_mut().insert(
-                "Authorization",
-                HeaderValue::from_str(&format!("Basic {auth_value}"))
-                    .map_err(|e| ServiceError::WebSocket(format!("invalid auth header: {e}")))?,
-            );
-        }
-
-        Ok(request)
-    }
-
-    /// Background loop: handles reading, writing, keepalive, pong timeout
-    /// detection, and automatic reconnection with exponential backoff.
-    #[allow(clippy::too_many_arguments)]
-    async fn background_loop(
-        mut write: WsSink,
-        mut read: WsStream,
-        mut write_rx: mpsc::Receiver<Vec<u8>>,
-        incoming_tx: mpsc::Sender<WebSocketIncomingRequest>,
-        pending: PendingMap,
-        state: Arc<std::sync::atomic::AtomicU8>,
-        url: String,
-        credentials: Option<ServiceCredentials>,
-        tls: Arc<rustls::ClientConfig>,
-    ) {
-        // Track consecutive 4409 "Connected elsewhere" kicks to apply
-        // increasing backoff.  Reset to 0 whenever the connection stays
-        // alive long enough to receive a real message.
-        let mut consecutive_4409: u32 = 0;
-
+impl Driver {
+    async fn run(mut self, ws: WebSocketStream<MaybeTlsStream<TcpStream>>) {
+        let (mut write, mut read) = ws.split();
         loop {
-            state.store(WebSocketState::Connected.as_u8(), Ordering::SeqCst);
+            self.state.send_replace(WebSocketState::Connected);
+            let disconnect = self.serve(&mut write, &mut read).await;
+            // Whoever waits for a response on this connection fails now.
+            self.pending.lock().unwrap().clear();
 
-            // Run the connection loop; returns when the connection drops.
-            let disconnect_reason =
-                Self::connection_loop(&mut write, &mut read, &mut write_rx, &incoming_tx, &pending)
+            match disconnect {
+                Disconnect::Closing => {
+                    self.state.send_replace(WebSocketState::Disconnecting);
+                    let goodbye = CloseFrame {
+                        code: CloseCode::Normal,
+                        reason: "".into(),
+                    };
+                    let _ = tokio::time::timeout(
+                        CLOSE_TIMEOUT,
+                        write.send(WsMessage::Close(Some(goodbye))),
+                    )
                     .await;
-
-            // Clean up the old write side.
-            let _ = write.close().await;
-
-            // Check if we are intentionally disconnecting.
-            let current_state = WebSocketState::from_u8(state.load(Ordering::SeqCst));
-            if current_state == WebSocketState::Disconnecting {
-                state.store(WebSocketState::Disconnected.as_u8(), Ordering::SeqCst);
-                debug!("WebSocket intentionally disconnected, not reconnecting");
-                break;
-            }
-
-            // Check if the write channel (from the caller) is closed -- no point reconnecting.
-            if write_rx.is_closed() {
-                state.store(WebSocketState::Disconnected.as_u8(), Ordering::SeqCst);
-                debug!("write channel closed, not reconnecting");
-                break;
-            }
-
-            // Track consecutive 4409 errors for increasing backoff.
-            if disconnect_reason == DisconnectReason::ConnectedElsewhere {
-                consecutive_4409 += 1;
-                let delay = backoff_delay(consecutive_4409.min(6)); // cap at ~64s
-                warn!(
-                    consecutive = consecutive_4409,
-                    delay_ms = delay.as_millis() as u64,
-                    "server says another client is connected as this device \
-                     (4409 \"Connected elsewhere\"). Waiting before retry..."
-                );
-                tokio::time::sleep(delay).await;
-            } else {
-                consecutive_4409 = 0;
-            }
-
-            // Attempt reconnection with exponential backoff.
-            let mut reconnect_attempts: u32 = 0;
-            let mut reconnected = false;
-            while reconnect_attempts < MAX_RECONNECT_ATTEMPTS {
-                state.store(WebSocketState::Connecting.as_u8(), Ordering::SeqCst);
-
-                // Skip delay for first attempt after a normal disconnect
-                // (4409 already waited above).
-                if reconnect_attempts > 0 {
-                    let delay = backoff_delay(reconnect_attempts);
-                    info!(
-                        attempt = reconnect_attempts + 1,
-                        max = MAX_RECONNECT_ATTEMPTS,
-                        delay_ms = delay.as_millis() as u64,
-                        "reconnecting WebSocket"
-                    );
-                    tokio::time::sleep(delay).await;
-                } else {
-                    info!(
-                        attempt = 1,
-                        max = MAX_RECONNECT_ATTEMPTS,
-                        "reconnecting WebSocket"
-                    );
+                    return self.finish(End::Closed);
                 }
-
-                let request = match Self::build_request(&url, credentials.as_ref()) {
-                    Ok(r) => r,
-                    Err(e) => {
-                        warn!("failed to build reconnect request: {e}");
-                        reconnect_attempts += 1;
-                        continue;
-                    }
-                };
-
-                match connect_once(request, &tls).await {
-                    Ok(ws_stream) => {
-                        let (new_write, new_read) = ws_stream.split();
-                        write = new_write;
-                        read = new_read;
-                        info!("WebSocket reconnected successfully");
-                        reconnected = true;
-                        break;
-                    }
-                    Err(e) => {
-                        warn!(
-                            attempt = reconnect_attempts + 1,
-                            error = %e,
-                            "reconnection attempt failed"
-                        );
-                        reconnect_attempts += 1;
-                    }
+                Disconnect::ConnectedElsewhere => {
+                    warn!(
+                        "another connection with this device's credentials replaced this one \
+                         (4409 \"connected elsewhere\"); not reconnecting"
+                    );
+                    return self.finish(End::ConnectedElsewhere);
+                }
+                Disconnect::Lost => {
+                    let _ = tokio::time::timeout(CLOSE_TIMEOUT, write.close()).await;
                 }
             }
 
-            if !reconnected {
-                warn!(
-                    "exhausted all {} reconnection attempts",
-                    MAX_RECONNECT_ATTEMPTS
-                );
-                state.store(WebSocketState::Disconnected.as_u8(), Ordering::SeqCst);
-                break;
+            self.state.send_replace(WebSocketState::Connecting);
+            match self.reconnect().await {
+                Ok(ws) => {
+                    info!("WebSocket reconnected");
+                    (write, read) = ws.split();
+                }
+                Err(end) => return self.finish(end),
             }
         }
     }
 
-    /// Inner connection loop that runs while the WebSocket is connected.
-    /// Returns when the connection drops for any reason (error, close frame,
-    /// pong timeout, or write channel closure).
-    async fn connection_loop(
-        write: &mut WsSink,
-        read: &mut WsStream,
-        write_rx: &mut mpsc::Receiver<Vec<u8>>,
-        incoming_tx: &mpsc::Sender<WebSocketIncomingRequest>,
-        pending: &PendingMap,
-    ) -> DisconnectReason {
+    fn finish(self, end: End) {
+        debug!(?end, "WebSocket ended");
+        *self.end.lock().unwrap() = Some(end);
+        self.state.send_replace(WebSocketState::Disconnected);
+        // Dropping `self` drops `incoming_tx`: the consumer gets the queued
+        // requests, then the reason.
+    }
+
+    /// Resolves when the owner asks to close or is gone.
+    async fn closing(close: &mut watch::Receiver<bool>) {
+        let _ = close.wait_for(|closing| *closing).await;
+    }
+
+    /// Reconnect with exponential backoff, unless asked to close or the
+    /// server refuses in a way retrying cannot fix.
+    async fn reconnect(
+        &mut self,
+    ) -> std::result::Result<WebSocketStream<MaybeTlsStream<TcpStream>>, End> {
+        let request = build_request(&self.url, self.credentials.as_ref())
+            .map_err(|e| End::GaveUp(e.to_string()))?;
+        let mut last_error = String::new();
+        for attempt in 0..MAX_RECONNECT_ATTEMPTS {
+            if attempt > 0 {
+                let delay = backoff_delay(attempt);
+                info!(
+                    attempt = attempt + 1,
+                    delay_ms = delay.as_millis() as u64,
+                    "reconnecting WebSocket"
+                );
+                tokio::select! {
+                    _ = tokio::time::sleep(delay) => {}
+                    _ = Self::closing(&mut self.close) => return Err(End::Closed),
+                }
+            }
+            tokio::select! {
+                result = connect_once(request.clone(), &self.tls) => match result {
+                    Ok(ws) => return Ok(ws),
+                    Err(error) => {
+                        if let Some(end) = End::from_connect_error(&error) {
+                            warn!(%error, "reconnecting refused; not retrying");
+                            return Err(end);
+                        }
+                        warn!(attempt = attempt + 1, %error, "reconnection attempt failed");
+                        last_error = error.to_string();
+                    }
+                },
+                _ = Self::closing(&mut self.close) => return Err(End::Closed),
+            }
+        }
+        Err(End::GaveUp(last_error))
+    }
+
+    /// Run one connection until it ends.
+    async fn serve(&mut self, write: &mut WsSink, read: &mut WsStream) -> Disconnect {
         let mut keepalive = tokio::time::interval(KEEPALIVE_INTERVAL);
         keepalive.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let mut awaiting_pong = false;
         let mut pong_deadline: Option<tokio::time::Instant> = None;
-        let mut disconnect_reason = DisconnectReason::Other;
 
         loop {
-            // If we are waiting for a pong, enforce the timeout.
-            let pong_sleep = if let Some(deadline) = pong_deadline {
-                tokio::time::sleep_until(deadline)
-            } else {
-                // Sleep forever (never fires).
-                tokio::time::sleep(Duration::from_secs(86400))
-            };
+            let pong_sleep = tokio::time::sleep_until(
+                pong_deadline.unwrap_or_else(|| tokio::time::Instant::now() + KEEPALIVE_INTERVAL),
+            );
             tokio::pin!(pong_sleep);
 
             tokio::select! {
-                // Read incoming frames
-                frame = read.next() => {
-                    match frame {
-                        Some(Ok(WsMessage::Binary(data))) => {
-                            debug!(len = data.len(), "WS received binary frame");
-                            Self::handle_frame(&data, pending, incoming_tx).await;
-                        }
-                        Some(Ok(WsMessage::Text(text))) => {
-                            debug!(len = text.len(), "WS received text frame (ignored)");
-                        }
-                        Some(Ok(WsMessage::Ping(data))) => {
-                            if let Err(e) = write.send(WsMessage::Pong(data)).await {
-                                warn!("failed to send pong: {e}");
-                                break;
-                            }
-                        }
-                        Some(Ok(WsMessage::Pong(_))) => {
-                            trace!("received pong");
-                            awaiting_pong = false;
-                            pong_deadline = None;
-                        }
-                        Some(Ok(WsMessage::Close(frame))) => {
-                            if let Some(ref cf) = frame
-                                && cf.code == tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode::Library(4409)
-                            {
-                                disconnect_reason = DisconnectReason::ConnectedElsewhere;
-                            }
-                            debug!(?frame, "WebSocket closed by server");
-                            break;
-                        }
-                        Some(Ok(_)) => {
-                            // Other frame types, ignore
-                        }
-                        Some(Err(e)) => {
-                            warn!("WebSocket read error: {e}");
-                            break;
-                        }
-                        None => {
-                            debug!("WebSocket stream ended");
-                            break;
+                frame = read.next() => match frame {
+                    Some(Ok(WsMessage::Binary(data))) => {
+                        trace!(len = data.len(), "WS received binary frame");
+                        self.handle_frame(&data);
+                    }
+                    Some(Ok(WsMessage::Ping(data))) => {
+                        if let Err(e) = write.send(WsMessage::Pong(data)).await {
+                            warn!("failed to send pong: {e}");
+                            return Disconnect::Lost;
                         }
                     }
-                }
+                    Some(Ok(WsMessage::Pong(_))) => {
+                        trace!("received pong");
+                        pong_deadline = None;
+                    }
+                    Some(Ok(WsMessage::Close(frame))) => {
+                        debug!(?frame, "WebSocket closed by server");
+                        let elsewhere = frame
+                            .as_ref()
+                            .is_some_and(|f| u16::from(f.code) == CONNECTED_ELSEWHERE);
+                        return if elsewhere {
+                            Disconnect::ConnectedElsewhere
+                        } else {
+                            Disconnect::Lost
+                        };
+                    }
+                    Some(Ok(_)) => {}
+                    Some(Err(e)) => {
+                        warn!("WebSocket read error: {e}");
+                        return Disconnect::Lost;
+                    }
+                    None => {
+                        debug!("WebSocket stream ended");
+                        return Disconnect::Lost;
+                    }
+                },
 
-                // Write outgoing frames
-                data = write_rx.recv() => {
-                    match data {
-                        Some(data) => {
-                            if let Err(e) = write.send(WsMessage::Binary(data)).await {
-                                warn!("WebSocket write error: {e}");
-                                break;
-                            }
-                        }
-                        None => {
-                            debug!("write channel closed");
-                            break;
+                data = self.write_rx.recv() => match data {
+                    Some(data) => {
+                        if let Err(e) = write.send(WsMessage::Binary(data)).await {
+                            warn!("WebSocket write error: {e}");
+                            return Disconnect::Lost;
                         }
                     }
-                }
+                    // The owner is gone.
+                    None => return Disconnect::Closing,
+                },
 
-                // Keepalive ping
                 _ = keepalive.tick() => {
                     trace!("sending keepalive ping");
-                    if let Err(e) = write.send(WsMessage::Ping(vec![])).await {
+                    if let Err(e) = write.send(WsMessage::Ping(Vec::new())).await {
                         warn!("keepalive ping failed: {e}");
-                        break;
+                        return Disconnect::Lost;
                     }
-                    awaiting_pong = true;
-                    pong_deadline = Some(tokio::time::Instant::now() + PONG_TIMEOUT);
+                    pong_deadline.get_or_insert_with(|| tokio::time::Instant::now() + PONG_TIMEOUT);
                 }
 
-                // Pong timeout detection
-                _ = &mut pong_sleep, if awaiting_pong => {
-                    warn!("pong timeout: no response within {}s, reconnecting", PONG_TIMEOUT.as_secs());
-                    break;
+                _ = &mut pong_sleep, if pong_deadline.is_some() => {
+                    warn!("no pong within {}s, reconnecting", PONG_TIMEOUT.as_secs());
+                    return Disconnect::Lost;
                 }
+
+                _ = Self::closing(&mut self.close) => return Disconnect::Closing,
             }
         }
-
-        disconnect_reason
     }
 
-    /// Handle a binary WebSocket frame containing a protobuf WebSocketMessage.
-    async fn handle_frame(
-        data: &[u8],
-        pending: &PendingMap,
-        incoming_tx: &mpsc::Sender<WebSocketIncomingRequest>,
-    ) {
+    /// Handle a binary frame: route a response to its waiter, queue a
+    /// request for the consumer. Never waits.
+    fn handle_frame(&self, data: &[u8]) {
         let ws_msg = match WebSocketMessage::decode(data) {
             Ok(msg) => msg,
             Err(e) => {
@@ -608,26 +640,24 @@ impl SignalWebSocket {
             }
         };
 
-        let msg_type = ws_msg
+        match ws_msg
             .r#type
-            .and_then(|t| web_socket_message::Type::try_from(t).ok());
-
-        match msg_type {
+            .and_then(|t| web_socket_message::Type::try_from(t).ok())
+        {
             Some(web_socket_message::Type::Response) => {
                 if let Some(response) = ws_msg.response {
                     let id = response.id.unwrap_or(0);
-                    let ws_response = WebSocketResponseMessage {
-                        status: response.status.unwrap_or(0),
-                        body: response.body,
-                        headers: response.headers,
-                        request_id: Some(id),
-                    };
-
-                    let mut map = pending.lock().await;
-                    if let Some(tx) = map.remove(&id) {
-                        let _ = tx.send(ws_response);
-                    } else {
-                        debug!(id, "received response for unknown request ID");
+                    let waiter = self.pending.lock().unwrap().remove(&id);
+                    match waiter {
+                        Some(tx) => {
+                            let _ = tx.send(WebSocketResponseMessage {
+                                status: response.status.unwrap_or(0),
+                                body: response.body,
+                                headers: response.headers,
+                                request_id: Some(id),
+                            });
+                        }
+                        None => debug!(id, "response for an unknown or abandoned request"),
                     }
                 }
             }
@@ -646,14 +676,59 @@ impl SignalWebSocket {
                         body: request.body,
                         headers: request.headers,
                     };
-                    if incoming_tx.send(incoming).await.is_err() {
-                        debug!("incoming channel full or closed");
-                    }
+                    // Fails only once the owner is gone.
+                    let _ = self.incoming_tx.send(incoming);
                 }
             }
-            _ => {
-                debug!("received unknown WebSocket message type");
-            }
+            _ => debug!("received unknown WebSocket message type"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use signal_rs_fake_server::FakeServer;
+
+    #[tokio::test]
+    async fn an_abandoned_request_leaves_nothing_pending() {
+        let server = FakeServer::start().await;
+        let config = ServiceConfig {
+            service_url: server.url().to_owned(),
+            ..ServiceConfig::production()
+        };
+        let client = SignalWebSocket::connect(&config, "/v1/websocket/", None)
+            .await
+            .unwrap();
+        let _socket = server.accept_websocket().await;
+
+        // The caller gives up before the response (the server never answers).
+        let gave_up = tokio::time::timeout(
+            Duration::from_millis(200),
+            client.send_request("GET", "/v1/never", None),
+        )
+        .await;
+        assert!(gave_up.is_err());
+        assert!(client.pending.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn refusals_retrying_cannot_fix_end_the_socket() {
+        assert_eq!(
+            End::from_connect_error(&ServiceError::Unauthorized),
+            Some(End::Unauthorized)
+        );
+        assert_eq!(
+            End::from_connect_error(&ServiceError::Http(499, String::new())),
+            Some(End::Rejected(499))
+        );
+        for transient in [
+            ServiceError::Http(429, String::new()),
+            ServiceError::Http(503, String::new()),
+            ServiceError::Timeout,
+            ServiceError::WebSocket("connection failed".into()),
+        ] {
+            assert_eq!(End::from_connect_error(&transient), None, "{transient:?}");
         }
     }
 }

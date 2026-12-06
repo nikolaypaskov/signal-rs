@@ -44,6 +44,16 @@ pub enum ServiceError {
     #[error("websocket error: {0}")]
     WebSocket(String),
 
+    /// The server closed the WebSocket with 4409: another connection with
+    /// the same credentials replaced it. Reconnecting would only replace
+    /// that one in turn.
+    #[error("connected elsewhere: another client is using this device's credentials")]
+    ConnectedElsewhere,
+
+    /// Credentials lack what the request needs.
+    #[error("incomplete credentials: {0}")]
+    IncompleteCredentials(&'static str),
+
     /// The TLS configuration could not be built.
     #[error("TLS configuration: {0}")]
     Tls(String),
@@ -145,6 +155,16 @@ impl From<reqwest::Error> for ServiceError {
 }
 
 impl ServiceError {
+    /// Whether reconnecting with the same credentials cannot help: another
+    /// client replaced this one, or the credentials were refused. A message
+    /// pipe should stop and report it rather than retry.
+    pub fn ends_session(&self) -> bool {
+        matches!(
+            self,
+            ServiceError::ConnectedElsewhere | ServiceError::Unauthorized | ServiceError::Forbidden
+        )
+    }
+
     /// Returns true for transient errors that may succeed on retry
     /// (network errors and 5xx server errors).
     pub fn is_transient(&self) -> bool {
