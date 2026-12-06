@@ -18,8 +18,8 @@ pub struct SendSyncRequestArgs {
     pub keys: bool,
 }
 
-pub async fn execute(args: SendSyncRequestArgs) -> Result<()> {
-    let manager = super::load_manager(None, None, None)?;
+pub async fn execute(args: SendSyncRequestArgs, global: &super::GlobalOpts) -> Result<()> {
+    let manager = super::load_manager(global)?;
 
     use signal_rs_manager::manager::SignalManager;
 

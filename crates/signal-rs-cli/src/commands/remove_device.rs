@@ -11,11 +11,7 @@ pub struct RemoveDeviceArgs {
 }
 
 pub async fn execute(args: RemoveDeviceArgs, global: &GlobalOpts) -> Result<()> {
-    let manager = load_manager(
-        global.account.as_deref(),
-        global.config.as_deref(),
-        global.db_passphrase.as_deref(),
-    )?;
+    let manager = load_manager(global)?;
 
     manager
         .remove_linked_device(args.device_id)

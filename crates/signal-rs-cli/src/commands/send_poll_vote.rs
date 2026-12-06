@@ -15,8 +15,8 @@ pub struct SendPollVoteArgs {
     pub vote: Vec<u32>,
 }
 
-pub async fn execute(args: SendPollVoteArgs) -> Result<()> {
-    let manager = super::load_manager(None, None, None)?;
+pub async fn execute(args: SendPollVoteArgs, global: &super::GlobalOpts) -> Result<()> {
+    let manager = super::load_manager(global)?;
 
     use signal_rs_manager::manager::SignalManager;
 

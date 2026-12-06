@@ -12,8 +12,8 @@ pub struct GetStickerArgs {
     pub file: Option<String>,
 }
 
-pub async fn execute(args: GetStickerArgs) -> Result<()> {
-    let _manager = super::load_manager(None, None, None)?;
+pub async fn execute(args: GetStickerArgs, global: &super::GlobalOpts) -> Result<()> {
+    let _manager = super::load_manager(global)?;
 
     let output_path = args
         .file

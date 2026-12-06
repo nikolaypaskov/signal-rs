@@ -54,8 +54,8 @@ pub struct UpdateGroupArgs {
     pub set_permission_send_messages: Option<String>,
 }
 
-pub async fn execute(args: UpdateGroupArgs) -> Result<()> {
-    let manager = super::load_manager(None, None, None)?;
+pub async fn execute(args: UpdateGroupArgs, global: &super::GlobalOpts) -> Result<()> {
+    let manager = super::load_manager(global)?;
 
     use signal_rs_manager::manager::SignalManager;
 

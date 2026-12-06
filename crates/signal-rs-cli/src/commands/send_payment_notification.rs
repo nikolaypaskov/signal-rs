@@ -12,8 +12,8 @@ pub struct SendPaymentNotificationArgs {
     pub note: Option<String>,
 }
 
-pub async fn execute(args: SendPaymentNotificationArgs) -> Result<()> {
-    let manager = super::load_manager(None, None, None)?;
+pub async fn execute(args: SendPaymentNotificationArgs, global: &super::GlobalOpts) -> Result<()> {
+    let manager = super::load_manager(global)?;
 
     use signal_rs_manager::manager::SignalManager;
 

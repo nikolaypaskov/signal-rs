@@ -90,11 +90,7 @@ pub async fn execute(args: BackupArgs, global: &GlobalOpts) -> Result<()> {
 }
 
 async fn execute_export(args: ExportArgs, global: &GlobalOpts) -> Result<()> {
-    let db = load_database(
-        global.account.as_deref(),
-        global.config.as_deref(),
-        global.db_passphrase.as_deref(),
-    )?;
+    let db = load_database(global)?;
 
     // Export contacts
     let recipients = db
@@ -198,11 +194,7 @@ async fn execute_export(args: ExportArgs, global: &GlobalOpts) -> Result<()> {
 }
 
 async fn execute_restore(args: RestoreArgs, global: &GlobalOpts) -> Result<()> {
-    let db = load_database(
-        global.account.as_deref(),
-        global.config.as_deref(),
-        global.db_passphrase.as_deref(),
-    )?;
+    let db = load_database(global)?;
 
     let json = std::fs::read_to_string(&args.input)
         .map_err(|e| color_eyre::eyre::eyre!("failed to read backup file: {e}"))?;

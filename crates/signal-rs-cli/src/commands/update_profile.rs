@@ -21,8 +21,8 @@ pub struct UpdateProfileArgs {
     pub remove_avatar: bool,
 }
 
-pub async fn execute(args: UpdateProfileArgs) -> Result<()> {
-    let manager = super::load_manager(None, None, None)?;
+pub async fn execute(args: UpdateProfileArgs, global: &super::GlobalOpts) -> Result<()> {
+    let manager = super::load_manager(global)?;
 
     use signal_rs_manager::manager::SignalManager;
 

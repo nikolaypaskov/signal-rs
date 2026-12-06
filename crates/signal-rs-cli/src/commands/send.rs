@@ -37,11 +37,7 @@ pub struct SendArgs {
 }
 
 pub async fn execute(args: SendArgs, global: &super::GlobalOpts) -> Result<()> {
-    let manager = super::load_manager(
-        global.account.as_deref(),
-        global.config.as_deref(),
-        global.db_passphrase.as_deref(),
-    )?;
+    let manager = super::load_manager(global)?;
 
     // Determine message text: from arg, or read from stdin
     let message = if let Some(ref text) = args.message {

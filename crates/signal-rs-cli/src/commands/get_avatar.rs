@@ -12,8 +12,8 @@ pub struct GetAvatarArgs {
     pub file: Option<String>,
 }
 
-pub async fn execute(args: GetAvatarArgs) -> Result<()> {
-    let _manager = super::load_manager(None, None, None)?;
+pub async fn execute(args: GetAvatarArgs, global: &super::GlobalOpts) -> Result<()> {
+    let _manager = super::load_manager(global)?;
 
     if args.recipient.is_none() && args.group_id.is_none() {
         return Err(color_eyre::eyre::eyre!("specify --recipient or --group-id"));
@@ -29,7 +29,7 @@ pub async fn execute(args: GetAvatarArgs) -> Result<()> {
         //   3. Save decrypted image to output path
 
         // Check if we have the avatar URL in the database
-        let db = super::load_database(None, None, None)?;
+        let db = super::load_database(global)?;
         let r = if recipient.starts_with('+') {
             db.get_recipient_by_number(recipient).ok().flatten()
         } else {

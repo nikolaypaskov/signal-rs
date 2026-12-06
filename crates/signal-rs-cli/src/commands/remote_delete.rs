@@ -12,8 +12,8 @@ pub struct RemoteDeleteArgs {
     pub target_timestamp: u64,
 }
 
-pub async fn execute(args: RemoteDeleteArgs) -> Result<()> {
-    let manager = super::load_manager(None, None, None)?;
+pub async fn execute(args: RemoteDeleteArgs, global: &super::GlobalOpts) -> Result<()> {
+    let manager = super::load_manager(global)?;
 
     use signal_rs_manager::manager::SignalManager;
 

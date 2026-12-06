@@ -9,11 +9,7 @@ use crate::output;
 pub struct ListDevicesArgs {}
 
 pub async fn execute(_args: ListDevicesArgs, global: &GlobalOpts) -> Result<()> {
-    let manager = load_manager_read_only(
-        global.account.as_deref(),
-        global.config.as_deref(),
-        global.db_passphrase.as_deref(),
-    )?;
+    let manager = load_manager_read_only(global)?;
 
     let devices = manager
         .get_linked_devices()

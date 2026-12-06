@@ -20,8 +20,8 @@ pub struct DaemonArgs {
     pub ignore_stories: bool,
 }
 
-pub async fn execute(args: DaemonArgs) -> Result<()> {
-    let manager = super::load_manager(None, None, None)?;
+pub async fn execute(args: DaemonArgs, global: &super::GlobalOpts) -> Result<()> {
+    let manager = super::load_manager(global)?;
 
     use signal_rs_manager::manager::SignalManager;
 

@@ -26,11 +26,7 @@ pub struct HistoryArgs {
 }
 
 pub async fn execute(args: HistoryArgs, global: &GlobalOpts) -> Result<()> {
-    let db = load_database(
-        global.account.as_deref(),
-        global.config.as_deref(),
-        global.db_passphrase.as_deref(),
-    )?;
+    let db = load_database(global)?;
 
     // Resolve the conversation to a thread ID
     let thread_id = resolve_thread(&db, &args.conversation)?;
