@@ -13,10 +13,6 @@ use tracing::debug;
 
 use crate::database::Database;
 
-/// Account ID type constants matching signal-cli convention.
-const _ACCOUNT_ID_TYPE_ACI: i64 = 0;
-const _ACCOUNT_ID_TYPE_PNI: i64 = 1;
-
 /// Key-value store keys for local identity data.
 const KEY_IDENTITY_KEY_PAIR: &str = "identity_key_pair";
 

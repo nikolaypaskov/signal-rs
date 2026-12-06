@@ -7,11 +7,10 @@ use signal_rs_protocol::{KyberPreKeyId, KyberPreKeyRecord, ProtocolError};
 use tracing::debug;
 
 use crate::database::Database;
+use crate::stores::identity_stores::IdentityStores;
+use signal_rs_protocol::ServiceIdKind;
 
-/// Default account ID type (ACI = 0).
-const ACCOUNT_ID_TYPE_ACI: i64 = 0;
-
-impl signal_rs_protocol::stores::KyberPreKeyStore for Database {
+impl signal_rs_protocol::stores::KyberPreKeyStore for IdentityStores<'_> {
     fn get_kyber_pre_key(&self, id: KyberPreKeyId) -> Result<KyberPreKeyRecord, ProtocolError> {
         debug!(key_id = id.0, "loading kyber pre-key");
         let (serialized, is_last_resort, timestamp): (Vec<u8>, i64, i64) = self
@@ -19,7 +18,7 @@ impl signal_rs_protocol::stores::KyberPreKeyStore for Database {
             .query_row(
                 "SELECT serialized, is_last_resort, timestamp FROM kyber_pre_key
                  WHERE account_id_type = ?1 AND key_id = ?2",
-                rusqlite::params![ACCOUNT_ID_TYPE_ACI, id.0 as i64],
+                rusqlite::params![self.account_id_type(), id.0 as i64],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .map_err(|e| {
@@ -55,7 +54,7 @@ impl signal_rs_protocol::stores::KyberPreKeyStore for Database {
                      is_last_resort = excluded.is_last_resort,
                      timestamp = excluded.timestamp",
                 rusqlite::params![
-                    ACCOUNT_ID_TYPE_ACI,
+                    self.account_id_type(),
                     id.0 as i64,
                     record.key_pair_serialized,
                     record.is_last_resort as i64,
@@ -79,7 +78,7 @@ impl signal_rs_protocol::stores::KyberPreKeyStore for Database {
             .query_row(
                 "SELECT is_last_resort FROM kyber_pre_key
                  WHERE account_id_type = ?1 AND key_id = ?2",
-                rusqlite::params![ACCOUNT_ID_TYPE_ACI, id.0 as i64],
+                rusqlite::params![self.account_id_type(), id.0 as i64],
                 |row| row.get(0),
             )
             .optional()
@@ -98,7 +97,7 @@ impl signal_rs_protocol::stores::KyberPreKeyStore for Database {
                     .execute(
                         "UPDATE kyber_pre_key SET stale_timestamp = ?1
                          WHERE account_id_type = ?2 AND key_id = ?3",
-                        rusqlite::params![now, ACCOUNT_ID_TYPE_ACI, id.0 as i64],
+                        rusqlite::params![now, self.account_id_type(), id.0 as i64],
                     )
                     .map_err(|e| {
                         ProtocolError::StorageError(format!(
@@ -112,7 +111,7 @@ impl signal_rs_protocol::stores::KyberPreKeyStore for Database {
                     .execute(
                         "DELETE FROM kyber_pre_key
                          WHERE account_id_type = ?1 AND key_id = ?2",
-                        rusqlite::params![ACCOUNT_ID_TYPE_ACI, id.0 as i64],
+                        rusqlite::params![self.account_id_type(), id.0 as i64],
                     )
                     .map_err(|e| {
                         ProtocolError::StorageError(format!(
@@ -126,37 +125,28 @@ impl signal_rs_protocol::stores::KyberPreKeyStore for Database {
     }
 }
 
-impl Database {
-    /// Save a Kyber pre-key with a specific account ID type.
-    pub fn save_kyber_pre_key_for_account(
+/// The ACI's stores; [`Database::for_identity`] gives the PNI's.
+impl signal_rs_protocol::stores::KyberPreKeyStore for Database {
+    fn get_kyber_pre_key(&self, id: KyberPreKeyId) -> Result<KyberPreKeyRecord, ProtocolError> {
+        self.for_identity(ServiceIdKind::Aci).get_kyber_pre_key(id)
+    }
+
+    fn save_kyber_pre_key(
         &self,
-        account_id_type: i64,
         id: KyberPreKeyId,
         record: &KyberPreKeyRecord,
-    ) -> crate::error::Result<()> {
-        debug!(
-            account_id_type,
-            key_id = id.0,
-            "saving kyber pre-key for account type"
-        );
-        self.conn().execute(
-            "INSERT INTO kyber_pre_key (account_id_type, key_id, serialized, is_last_resort, timestamp)
-             VALUES (?1, ?2, ?3, ?4, ?5)
-             ON CONFLICT(account_id_type, key_id) DO UPDATE SET
-                 serialized = excluded.serialized,
-                 is_last_resort = excluded.is_last_resort,
-                 timestamp = excluded.timestamp",
-            rusqlite::params![
-                account_id_type,
-                id.0 as i64,
-                record.key_pair_serialized,
-                record.is_last_resort as i64,
-                record.timestamp as i64,
-            ],
-        )?;
-        Ok(())
+    ) -> Result<(), ProtocolError> {
+        self.for_identity(ServiceIdKind::Aci)
+            .save_kyber_pre_key(id, record)
+    }
+
+    fn mark_kyber_pre_key_used(&self, id: KyberPreKeyId) -> Result<(), ProtocolError> {
+        self.for_identity(ServiceIdKind::Aci)
+            .mark_kyber_pre_key_used(id)
     }
 }
+
+impl Database {}
 
 #[cfg(test)]
 mod tests {

@@ -7,11 +7,13 @@ use signal_rs_protocol::{DeviceId, ProtocolAddress, ProtocolError, ServiceId, Se
 use tracing::debug;
 
 use crate::database::Database;
+use crate::stores::identity_stores::IdentityStores;
+use signal_rs_protocol::ServiceIdKind;
 
 /// Default account ID type (ACI = 0).
 const ACCOUNT_ID_TYPE_ACI: i64 = 0;
 
-impl signal_rs_protocol::stores::SessionStore for Database {
+impl signal_rs_protocol::stores::SessionStore for IdentityStores<'_> {
     fn load_session(
         &self,
         address: &ProtocolAddress,
@@ -25,7 +27,7 @@ impl signal_rs_protocol::stores::SessionStore for Database {
             .query_row(
                 "SELECT record FROM session
                  WHERE account_id_type = ?1 AND address = ?2 AND device_id = ?3",
-                rusqlite::params![ACCOUNT_ID_TYPE_ACI, address_str, device_id],
+                rusqlite::params![self.account_id_type(), address_str, device_id],
                 |row| row.get(0),
             )
             .optional()
@@ -50,7 +52,7 @@ impl signal_rs_protocol::stores::SessionStore for Database {
                  ON CONFLICT(account_id_type, address, device_id) DO UPDATE SET
                      record = excluded.record",
                 rusqlite::params![
-                    ACCOUNT_ID_TYPE_ACI,
+                    self.account_id_type(),
                     address_str,
                     device_id,
                     record.serialize_to_vec()
@@ -69,7 +71,7 @@ impl signal_rs_protocol::stores::SessionStore for Database {
             .execute(
                 "DELETE FROM session
                  WHERE account_id_type = ?1 AND address = ?2 AND device_id = ?3",
-                rusqlite::params![ACCOUNT_ID_TYPE_ACI, address_str, device_id],
+                rusqlite::params![self.account_id_type(), address_str, device_id],
             )
             .map_err(|e| ProtocolError::StorageError(format!("failed to delete session: {e}")))?;
         Ok(())
@@ -93,10 +95,13 @@ impl signal_rs_protocol::stores::SessionStore for Database {
             })?;
 
         let device_ids = stmt
-            .query_map(rusqlite::params![ACCOUNT_ID_TYPE_ACI, address_str], |row| {
-                let id: i64 = row.get(0)?;
-                Ok(DeviceId(id as u32))
-            })
+            .query_map(
+                rusqlite::params![self.account_id_type(), address_str],
+                |row| {
+                    let id: i64 = row.get(0)?;
+                    Ok(DeviceId(id as u32))
+                },
+            )
             .map_err(|e| {
                 ProtocolError::StorageError(format!("failed to query sub-device sessions: {e}"))
             })?
@@ -106,6 +111,38 @@ impl signal_rs_protocol::stores::SessionStore for Database {
             })?;
 
         Ok(device_ids)
+    }
+}
+
+/// The ACI's stores; [`Database::for_identity`] gives the PNI's.
+impl signal_rs_protocol::stores::SessionStore for Database {
+    fn load_session(
+        &self,
+        address: &ProtocolAddress,
+    ) -> Result<Option<SessionRecord>, ProtocolError> {
+        self.for_identity(ServiceIdKind::Aci).load_session(address)
+    }
+
+    fn store_session(
+        &self,
+        address: &ProtocolAddress,
+        record: &SessionRecord,
+    ) -> Result<(), ProtocolError> {
+        self.for_identity(ServiceIdKind::Aci)
+            .store_session(address, record)
+    }
+
+    fn delete_session(&self, address: &ProtocolAddress) -> Result<(), ProtocolError> {
+        self.for_identity(ServiceIdKind::Aci)
+            .delete_session(address)
+    }
+
+    fn get_sub_device_sessions(
+        &self,
+        service_id: &ServiceId,
+    ) -> Result<Vec<DeviceId>, ProtocolError> {
+        self.for_identity(ServiceIdKind::Aci)
+            .get_sub_device_sessions(service_id)
     }
 }
 
