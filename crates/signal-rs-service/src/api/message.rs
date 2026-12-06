@@ -53,8 +53,9 @@ pub struct SendResponse {
 /// The 409 Conflict response body, indicating stale devices.
 ///
 /// When the server returns 409, the response contains lists of
-/// device IDs that are missing or extra relative to what was sent.
-#[derive(Debug, Clone, Deserialize)]
+/// device IDs that are missing or extra relative to what was sent. It
+/// reaches callers as [`ServiceError::Conflict`].
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StaleDevicesResponse {
     /// Device IDs that were expected but not included in the request.
@@ -68,8 +69,9 @@ pub struct StaleDevicesResponse {
 /// The 410 Gone response body, indicating stale sessions.
 ///
 /// When the server returns 410, it means some sessions are outdated
-/// and the sender should fetch fresh pre-key bundles.
-#[derive(Debug, Clone, Deserialize)]
+/// and the sender should fetch fresh pre-key bundles. It reaches callers as
+/// [`ServiceError::Gone`].
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StaleSessionsResponse {
     /// Device IDs for which sessions are stale.
@@ -162,8 +164,9 @@ impl<'a> MessageApi<'a> {
     /// PUT /v1/messages/{destination}
     ///
     /// On success, returns `SendResponse` indicating whether a sync message is needed.
-    /// On 409, the caller should handle `StaleDevicesResponse` (missing/extra devices).
-    /// On 410, the caller should handle `StaleSessionsResponse` (stale sessions).
+    /// On 409 the error is [`ServiceError::Conflict`]
+    /// with the missing and extra devices; on 410 it is
+    /// [`ServiceError::Gone`] with the stale ones.
     pub async fn send_message(
         &self,
         destination: &Uuid,

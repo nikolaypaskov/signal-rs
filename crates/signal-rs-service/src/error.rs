@@ -1,6 +1,29 @@
 //! Service error types.
 
+use std::fmt;
 use std::time::Duration;
+
+use serde::Deserialize;
+
+/// Credentials the server hands out for a follow-up request (for example,
+/// for Secure Value Recovery after a registration lock). `Debug` leaves the
+/// password out.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+pub struct AuthCredentials {
+    /// The user name.
+    pub username: String,
+    /// The password.
+    pub password: String,
+}
+
+impl fmt::Debug for AuthCredentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AuthCredentials")
+            .field("username", &self.username)
+            .field("password", &"<redacted>")
+            .finish()
+    }
+}
 
 /// Errors that can occur during communication with the Signal service.
 #[derive(Debug, thiserror::Error)]
@@ -21,25 +44,43 @@ pub enum ServiceError {
     #[error("protocol error: {0}")]
     Protocol(#[from] prost::DecodeError),
 
-    /// Authentication failed (HTTP 401 or 403).
-    #[error("authentication failed")]
-    Authentication,
+    /// HTTP 401: the credentials were not accepted.
+    #[error("unauthorized: the server did not accept our credentials")]
+    Unauthorized,
 
-    /// The server rate-limited us; retry after the given duration.
-    #[error("rate limited, retry after {0:?}")]
-    RateLimited(Duration),
+    /// HTTP 403: the credentials are valid, but not for this request.
+    #[error("forbidden")]
+    Forbidden,
+
+    /// HTTP 413 or 429: rate limited. `retry_after` is the server's
+    /// `Retry-After`, if it sent one.
+    #[error("rate limited{}", retry_after.map(|d| format!(", retry after {d:?}")).unwrap_or_default())]
+    RateLimited {
+        /// How long the server asked us to wait.
+        retry_after: Option<Duration>,
+    },
 
     /// The requested resource was not found (HTTP 404).
     #[error("not found")]
     NotFound,
 
-    /// A conflict occurred (HTTP 409), usually stale device list.
-    #[error("conflict")]
-    Conflict,
+    /// HTTP 409. When sending, the recipient's device list differs from
+    /// the one we sent to: the lists say how (both empty for other 409s,
+    /// such as a username that is taken).
+    #[error("conflict (missing devices {missing_devices:?}, extra devices {extra_devices:?})")]
+    Conflict {
+        /// Devices we did not send to.
+        missing_devices: Vec<u32>,
+        /// Devices we sent to that no longer exist.
+        extra_devices: Vec<u32>,
+    },
 
-    /// A resource is gone (HTTP 410), usually stale sessions.
-    #[error("gone (stale session)")]
-    Gone,
+    /// HTTP 410. When sending, our sessions with these devices are stale.
+    #[error("gone (stale devices {stale_devices:?})")]
+    Gone {
+        /// Devices whose sessions must be re-established.
+        stale_devices: Vec<u32>,
+    },
 
     /// A server-side error with a descriptive message.
     #[error("server error: {0}")]
@@ -57,13 +98,24 @@ pub enum ServiceError {
     #[error("provisioning cipher error: {0}")]
     ProvisioningCipher(String),
 
-    /// The server requires a captcha challenge to proceed.
-    #[error("captcha required")]
-    CaptchaRequired,
+    /// HTTP 428: a challenge must be answered before the request is allowed
+    /// (a rate-limit challenge).
+    #[error("challenge required (options: {})", options.join(", "))]
+    ChallengeRequired {
+        /// The challenge token to answer with.
+        token: Option<String>,
+        /// The kinds of challenge on offer, such as `recaptcha`.
+        options: Vec<String>,
+    },
 
-    /// The account is registration-locked (PIN required).
-    #[error("registration locked, retry after {0:?}")]
-    RegistrationLocked(Duration),
+    /// HTTP 423: the account is registration-locked; the PIN is needed.
+    #[error("registration locked{}", time_remaining.map(|d| format!(" for {d:?}")).unwrap_or_default())]
+    RegistrationLocked {
+        /// How long the lock lasts if the PIN is not given.
+        time_remaining: Option<Duration>,
+        /// Credentials for restoring the PIN-protected data.
+        svr2_credentials: Option<AuthCredentials>,
+    },
 
     /// JSON serialization/deserialization error.
     #[error("json error: {0}")]
