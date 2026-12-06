@@ -6,7 +6,7 @@
 
 use rusqlite::OptionalExtension;
 use signal_rs_protocol::{
-    IdentityKey, IdentityKeyPair, ProtocolAddress, ProtocolError, TrustLevel,
+    Direction, IdentityKey, IdentityKeyPair, ProtocolAddress, ProtocolError, TrustLevel,
 };
 use tracing::debug;
 
@@ -80,71 +80,91 @@ impl signal_rs_protocol::stores::IdentityKeyStore for Database {
         let address_str = address.service_id.to_string();
         debug!(address = %address_str, "saving identity key");
 
-        // Check if an existing identity key differs.
-        let existing: Option<Vec<u8>> = self
-            .conn()
-            .query_row(
-                "SELECT identity_key FROM identity WHERE address = ?1",
-                [&address_str],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|e| ProtocolError::StorageError(format!("failed to load identity: {e}")))?;
+        // Reading the stored key and writing the new one is one unit of work.
+        self.write_transaction(|| -> crate::error::Result<bool> {
+            let existing: Option<Vec<u8>> = self
+                .conn()
+                .query_row(
+                    "SELECT identity_key FROM identity WHERE address = ?1",
+                    [&address_str],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as i64;
 
-        let replaced = match &existing {
-            Some(existing_key) => existing_key.as_slice() != identity.serialize(),
-            None => false,
-        };
-
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as i64;
-
-        self.conn()
-            .execute(
-                "INSERT INTO identity (address, identity_key, added_timestamp, trust_level)
-                 VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT(address) DO UPDATE SET
-                     identity_key = excluded.identity_key,
-                     added_timestamp = excluded.added_timestamp",
-                rusqlite::params![
-                    address_str,
-                    identity.serialize(),
-                    now,
-                    trust_level_to_i64(TrustLevel::TrustedUnverified),
-                ],
-            )
-            .map_err(|e| ProtocolError::StorageError(format!("failed to save identity: {e}")))?;
-
-        Ok(replaced)
+            match existing {
+                // First use: trusted, not verified.
+                None => {
+                    self.conn().execute(
+                        "INSERT INTO identity (address, identity_key, added_timestamp, trust_level)
+                         VALUES (?1, ?2, ?3, ?4)",
+                        rusqlite::params![
+                            address_str,
+                            identity.serialize(),
+                            now,
+                            trust_level_to_i64(TrustLevel::TrustedUnverified),
+                        ],
+                    )?;
+                    Ok(false)
+                }
+                // The key we already have: nothing changes, not even its date.
+                Some(stored) if stored.as_slice() == identity.serialize() => Ok(false),
+                // A new key: it must be accepted again, even if the old one
+                // was verified. added_timestamp records when it changed.
+                Some(_) => {
+                    debug!(address = %address_str, "identity key changed; trust reset");
+                    self.conn().execute(
+                        "UPDATE identity
+                         SET identity_key = ?1, added_timestamp = ?2, trust_level = ?3
+                         WHERE address = ?4",
+                        rusqlite::params![
+                            identity.serialize(),
+                            now,
+                            trust_level_to_i64(TrustLevel::Untrusted),
+                            address_str,
+                        ],
+                    )?;
+                    Ok(true)
+                }
+            }
+        })
+        .map_err(|e| ProtocolError::StorageError(format!("failed to save identity: {e}")))
     }
 
     fn is_trusted_identity(
         &self,
         address: &ProtocolAddress,
         identity: &IdentityKey,
-        _trust_level: TrustLevel,
+        direction: Direction,
     ) -> Result<bool, ProtocolError> {
         let address_str = address.service_id.to_string();
-        debug!(address = %address_str, "checking identity trust");
+        debug!(address = %address_str, ?direction, "checking identity trust");
 
-        let result: Option<Vec<u8>> = self
+        let stored: Option<(Vec<u8>, i64)> = self
             .conn()
             .query_row(
-                "SELECT identity_key FROM identity WHERE address = ?1",
+                "SELECT identity_key, trust_level FROM identity WHERE address = ?1",
                 [&address_str],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
             .map_err(|e| ProtocolError::StorageError(format!("failed to load identity: {e}")))?;
 
-        match result {
-            // No stored identity means we trust on first use (TOFU).
-            None => Ok(true),
-            // If the stored key matches, it is trusted.
-            Some(stored_key) => Ok(stored_key.as_slice() == identity.serialize()),
-        }
+        Ok(match stored {
+            // No stored identity: trust on first use.
+            None => true,
+            // A different key from the one we know is never trusted.
+            Some((key, _)) if key.as_slice() != identity.serialize() => false,
+            // The key we know: always good to receive from; to send to, it
+            // must not be a changed key that has not been accepted yet.
+            Some((_, level)) => match direction {
+                Direction::Receiving => true,
+                Direction::Sending => trust_level_from_i64(level) != TrustLevel::Untrusted,
+            },
+        })
     }
 
     fn get_identity(
@@ -311,8 +331,112 @@ mod tests {
         assert_eq!(loaded.as_ref(), Some(&remote_key));
 
         assert!(
-            db.is_trusted_identity(&addr, &remote_key, TrustLevel::TrustedUnverified)
+            db.is_trusted_identity(&addr, &remote_key, Direction::Sending)
                 .unwrap()
         );
+    }
+
+    fn address() -> ProtocolAddress {
+        ProtocolAddress::new(ServiceId::aci(Uuid::from_u128(9)), DeviceId(1))
+    }
+
+    fn trusted(db: &Database, key: &IdentityKey) -> (bool, bool) {
+        (
+            db.is_trusted_identity(&address(), key, Direction::Receiving)
+                .unwrap(),
+            db.is_trusted_identity(&address(), key, Direction::Sending)
+                .unwrap(),
+        )
+    }
+
+    fn stored(db: &Database) -> IdentityRecord {
+        db.list_all_identities().unwrap().remove(0)
+    }
+
+    #[test]
+    fn first_use_is_trusted_both_ways() {
+        let db = Database::open_in_memory().unwrap();
+        let key = IdentityKeyPair::generate().public_key().clone();
+
+        // Before anything is stored, and after the first save.
+        assert_eq!(trusted(&db, &key), (true, true));
+        assert!(!db.save_identity(&address(), &key).unwrap());
+        assert_eq!(trusted(&db, &key), (true, true));
+        assert_eq!(
+            trust_level_from_i64(stored(&db).trust_level.into()),
+            TrustLevel::TrustedUnverified
+        );
+    }
+
+    #[test]
+    fn saving_the_same_key_changes_nothing() {
+        let db = Database::open_in_memory().unwrap();
+        let key = IdentityKeyPair::generate().public_key().clone();
+        db.save_identity(&address(), &key).unwrap();
+        db.set_identity_trust_level(
+            &address().service_id.to_string(),
+            TrustLevel::TrustedVerified,
+        )
+        .unwrap();
+        let before = stored(&db);
+
+        assert!(!db.save_identity(&address(), &key).unwrap());
+        let after = stored(&db);
+        assert_eq!(after.trust_level, before.trust_level, "verification lost");
+        assert_eq!(after.added_timestamp, before.added_timestamp);
+        assert_eq!(trusted(&db, &key), (true, true));
+    }
+
+    #[test]
+    fn a_changed_key_loses_its_trust() {
+        let db = Database::open_in_memory().unwrap();
+        let old = IdentityKeyPair::generate().public_key().clone();
+        let new = IdentityKeyPair::generate().public_key().clone();
+        db.save_identity(&address(), &old).unwrap();
+        db.set_identity_trust_level(
+            &address().service_id.to_string(),
+            TrustLevel::TrustedVerified,
+        )
+        .unwrap();
+        db.conn()
+            .execute("UPDATE identity SET added_timestamp = 1", [])
+            .unwrap();
+
+        // Before it is saved, the new key is not trusted either way.
+        assert_eq!(trusted(&db, &new), (false, false));
+
+        assert!(
+            db.save_identity(&address(), &new).unwrap(),
+            "not reported as replaced"
+        );
+        let record = stored(&db);
+        assert_eq!(
+            trust_level_from_i64(record.trust_level.into()),
+            TrustLevel::Untrusted,
+            "a verified contact stayed verified after a key change"
+        );
+        assert!(record.added_timestamp > 1, "the change was not dated");
+        // We accept messages signed with the key we now know, but do not send
+        // to it until it is accepted; the old key is no longer trusted.
+        assert_eq!(trusted(&db, &new), (true, false));
+        assert_eq!(trusted(&db, &old), (false, false));
+
+        db.set_identity_trust_level(
+            &address().service_id.to_string(),
+            TrustLevel::TrustedUnverified,
+        )
+        .unwrap();
+        assert_eq!(trusted(&db, &new), (true, true));
+    }
+
+    #[test]
+    fn a_failed_lookup_is_an_error_not_trust() {
+        let db = Database::open_in_memory().unwrap();
+        db.conn().execute_batch("DROP TABLE identity").unwrap();
+        let key = IdentityKeyPair::generate().public_key().clone();
+        for direction in [Direction::Receiving, Direction::Sending] {
+            assert!(db.is_trusted_identity(&address(), &key, direction).is_err());
+        }
+        assert!(db.save_identity(&address(), &key).is_err());
     }
 }

@@ -47,7 +47,7 @@ pub use sealed_sender::{
 pub use sender_key::SenderKeyRecord;
 pub use session::SessionRecord;
 pub use stores::{
-    IdentityKeyStore, KyberPreKeyStore, PreKeyStore, SenderKeyStore, SessionStore,
+    Direction, IdentityKeyStore, KyberPreKeyStore, PreKeyStore, SenderKeyStore, SessionStore,
     SignedPreKeyStore,
 };
 pub use types::{DeviceId, ServiceId, ServiceIdKind};
