@@ -139,6 +139,13 @@ impl Database {
     ) -> Result<i64> {
         debug!(thread_id, timestamp, ?expires_at, "inserting message");
         let self_id = self.self_recipient()?.map(|r| r.id);
+        // The countdown of a disappearing message starts when it is stored.
+        let expire_start = expires_at.map(|_| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as i64
+        });
         let (sender_id, outgoing) = match sender_id {
             None => (self_id, true),
             Some(id) => (Some(id), Some(id) == self_id),
@@ -148,8 +155,8 @@ impl Database {
                 "INSERT INTO message (
                     thread_id, sender_id, outgoing, timestamp, server_timestamp, body,
                     message_type, quote_id, expires_in, attachments_json, expires_at,
-                    mentions
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                    mentions, expire_start
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
                 rusqlite::params![
                     thread_id,
                     sender_id,
@@ -163,6 +170,7 @@ impl Database {
                     attachments_json,
                     expires_at,
                     mentions,
+                    expire_start,
                 ],
             )
             .map_err(|e| match e.sqlite_error() {
@@ -363,14 +371,26 @@ impl Database {
         }
     }
 
-    /// Mark a message as deleted by setting its type to Delete and clearing the body.
+    /// Mark a message as deleted for everyone: a placeholder of type
+    /// [`MessageType::Delete`] stays, and everything it said goes. That is
+    /// its text and edit history, its attachments, mentions and quote, and
+    /// the reactions to it.
     pub fn mark_message_deleted(&self, id: i64) -> Result<()> {
         debug!(id, "marking message as deleted");
-        self.conn().execute(
-            "UPDATE message SET message_type = ?1, body = NULL WHERE _id = ?2",
-            rusqlite::params![MessageType::Delete as i64, id],
-        )?;
-        Ok(())
+        self.write_transaction(|| {
+            self.conn().execute(
+                "UPDATE message SET
+                     message_type = ?1, body = NULL, original_body = NULL,
+                     attachments_json = NULL, mentions = NULL, quote_id = NULL
+                 WHERE _id = ?2",
+                rusqlite::params![MessageType::Delete as i64, id],
+            )?;
+            self.conn()
+                .execute("DELETE FROM reaction WHERE message_id = ?1", [id])?;
+            self.conn()
+                .execute("DELETE FROM attachment WHERE message_id = ?1", [id])?;
+            Ok(())
+        })
     }
 
     /// Get the total unread count across all threads.

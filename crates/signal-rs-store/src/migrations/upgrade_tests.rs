@@ -283,3 +283,42 @@ fn a_failed_upgrade_leaves_foreign_keys_on() {
         3
     );
 }
+
+#[test]
+fn upgrading_to_v6_drops_the_words_of_earlier_deletions() {
+    let db = Database::in_memory_at_version(5).unwrap();
+    let insert = |id: i64, body: &str| {
+        db.conn()
+            .execute(
+                "INSERT INTO thread (_id) VALUES (?1) ON CONFLICT DO NOTHING",
+                [1],
+            )
+            .unwrap();
+        db.conn()
+            .execute(
+                "INSERT INTO message (_id, thread_id, timestamp, body) VALUES (?1, 1, ?1, ?2)",
+                rusqlite::params![id, body],
+            )
+            .unwrap();
+    };
+    insert(1, "the zebrafish swims");
+    insert(2, "other words");
+    // Deleted under v5: the index keeps the word until its segments merge.
+    db.conn()
+        .execute("UPDATE message SET body = NULL WHERE _id = 1", [])
+        .unwrap();
+    let in_index = |db: &Database| {
+        db.conn()
+            .query_row(
+                "SELECT count(*) FROM message_fts_data WHERE instr(block, 'zebrafish') > 0",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+    };
+    assert!(in_index(&db) > 0, "the v5 index keeps deleted words");
+
+    db.migrate().unwrap();
+    assert_eq!(in_index(&db), 0);
+    assert_eq!(search_ids(&db, "other"), [2]);
+}

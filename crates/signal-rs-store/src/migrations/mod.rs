@@ -5,7 +5,7 @@
 //! tables at once, matching signal-cli's AccountDatabase schema version 28.
 
 /// The current schema version.
-pub const CURRENT_VERSION: u32 = 5;
+pub const CURRENT_VERSION: u32 = 6;
 
 /// All migrations, ordered by version number.
 ///
@@ -491,6 +491,22 @@ CREATE TABLE attachment (
 ) STRICT;
 
 CREATE INDEX idx_attachment_message ON attachment (message_id);
+"#,
+    ),
+    (
+        6,
+        r#"
+-- =========================================================================
+-- signal-rs-store schema v6
+-- Deleted text leaves the full-text index at once.
+-- =========================================================================
+
+-- Without this, FTS5 records a deletion as a marker and keeps the deleted
+-- words in the index until its segments are merged.
+INSERT INTO message_fts(message_fts, rank) VALUES ('secure-delete', 1);
+
+-- Drop the words of messages deleted before now.
+INSERT INTO message_fts(message_fts) VALUES ('rebuild');
 "#,
     ),
 ];
