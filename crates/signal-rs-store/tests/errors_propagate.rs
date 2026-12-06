@@ -62,7 +62,7 @@ fn record_lookups_report_failures() {
     let db = without("group_v2");
     assert!(db.get_group_by_id(1).is_err());
     assert!(db.get_group_by_group_id(&[1; 32]).is_err());
-    assert!(db.get_group_by_distribution_id(&aci).is_err());
+    assert!(db.get_group_by_distribution_id(&[1; 16]).is_err());
 
     let db = without("message");
     assert!(db.get_message_by_id(1).is_err());

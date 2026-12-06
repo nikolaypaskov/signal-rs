@@ -10,9 +10,6 @@ use crate::database::Database;
 use crate::stores::identity_stores::IdentityStores;
 use signal_rs_protocol::ServiceIdKind;
 
-/// Default account ID type (ACI = 0).
-const ACCOUNT_ID_TYPE_ACI: i64 = 0;
-
 impl signal_rs_protocol::stores::SessionStore for IdentityStores<'_> {
     fn load_session(
         &self,
@@ -143,19 +140,6 @@ impl signal_rs_protocol::stores::SessionStore for Database {
     ) -> Result<Vec<DeviceId>, ProtocolError> {
         self.for_identity(ServiceIdKind::Aci)
             .get_sub_device_sessions(service_id)
-    }
-}
-
-impl Database {
-    /// Delete all sessions for a given address (all device IDs).
-    pub fn delete_all_sessions(&self, service_id: &ServiceId) -> crate::error::Result<()> {
-        let address_str = service_id.to_string();
-        debug!(address = %address_str, "deleting all sessions");
-        self.conn().execute(
-            "DELETE FROM session WHERE account_id_type = ?1 AND address = ?2",
-            rusqlite::params![ACCOUNT_ID_TYPE_ACI, address_str],
-        )?;
-        Ok(())
     }
 }
 

@@ -796,14 +796,18 @@ impl Database {
         timestamp_ms: i64,
     ) -> Result<i64> {
         debug!(message_id, sender_aci, emoji, "adding reaction");
-        self.conn().execute(
+        // RETURNING gives the row's id on both paths; last_insert_rowid()
+        // is not updated when the conflict clause updates instead.
+        let id = self.conn().query_row(
             "INSERT INTO reaction (message_id, sender_aci, emoji, timestamp_ms)
              VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(message_id, sender_aci)
-             DO UPDATE SET emoji = excluded.emoji, timestamp_ms = excluded.timestamp_ms",
+             DO UPDATE SET emoji = excluded.emoji, timestamp_ms = excluded.timestamp_ms
+             RETURNING _id",
             rusqlite::params![message_id, sender_aci, emoji, timestamp_ms],
+            |row| row.get(0),
         )?;
-        Ok(self.conn().last_insert_rowid())
+        Ok(id)
     }
 
     /// Remove a reaction from a message.

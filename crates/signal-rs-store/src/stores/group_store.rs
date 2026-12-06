@@ -99,7 +99,7 @@ impl Database {
     }
 
     /// Get a group by its distribution ID.
-    pub fn get_group_by_distribution_id(&self, distribution_id: &str) -> Result<Option<GroupV2>> {
+    pub fn get_group_by_distribution_id(&self, distribution_id: &[u8]) -> Result<Option<GroupV2>> {
         debug!("loading group by distribution_id");
         let result = self
             .conn()
@@ -314,21 +314,18 @@ mod tests {
     #[test]
     fn get_group_by_distribution_id() {
         let db = Database::open_in_memory().unwrap();
-        let dist_id = vec![0x03; 16];
-        db.insert_group(&[0x01; 32], &[0x02; 32], &dist_id).unwrap();
-
-        // distribution_id is a BLOB, so we need to query with the same bytes.
-        // The method takes &str, but in the schema it is BLOB.
-        // Since our distribution_id is stored as BLOB, let's test with the raw bytes string.
-        let found = db
-            .get_group_by_distribution_id(&String::from_utf8_lossy(&dist_id))
+        let dist_id = [0x03; 16];
+        let id = db.insert_group(&[0x01; 32], &[0x02; 32], &dist_id).unwrap();
+        db.insert_group(&[0x04; 32], &[0x05; 32], &[0x06; 16])
             .unwrap();
-        // This might not match because distribution_id is BLOB. Let's test the actual byte-based
-        // retrieval instead.
-        // Actually, since we store it as BLOB and search with string, this won't match.
-        // The test verifies the function runs without error at minimum.
-        // For a proper match we'd need byte-based lookup.
-        let _ = found;
+
+        let found = db.get_group_by_distribution_id(&dist_id).unwrap();
+        assert_eq!(found.map(|g| g.id), Some(id));
+        assert!(
+            db.get_group_by_distribution_id(&[0x07; 16])
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
