@@ -544,6 +544,42 @@ mod tests {
     }
 
     #[test]
+    fn registration_ids_written_as_text_are_migrated_to_integers() {
+        use signal_rs_protocol::ServiceIdKind;
+        use signal_rs_protocol::stores::IdentityKeyStore;
+
+        let db = Database::open_in_memory().unwrap();
+        // A database as version 3 left it: the manager wrote both ids as text,
+        // which the protocol store could not read.
+        db.set_schema_version(3).unwrap();
+        db.set_kv_string(account_keys::REGISTRATION_ID, "12345")
+            .unwrap();
+        db.set_kv_string(account_keys::PNI_REGISTRATION_ID, "6789")
+            .unwrap();
+        assert!(db.get_local_registration_id().is_err());
+
+        db.migrate().unwrap();
+        assert_eq!(db.get_local_registration_id().unwrap(), 12345);
+        assert_eq!(
+            db.get_registration_id(ServiceIdKind::Pni).unwrap(),
+            Some(6789)
+        );
+    }
+
+    #[test]
+    fn a_registration_id_that_is_not_a_number_is_reported() {
+        use signal_rs_protocol::ServiceIdKind;
+
+        let db = Database::open_in_memory().unwrap();
+        db.set_schema_version(3).unwrap();
+        db.set_kv_string(account_keys::REGISTRATION_ID, "garbage")
+            .unwrap();
+        db.migrate().unwrap();
+        // Left as it is, and an error when read, rather than 0.
+        assert!(db.get_registration_id(ServiceIdKind::Aci).is_err());
+    }
+
+    #[test]
     fn a_database_from_a_newer_build_is_refused() {
         let file = TempDb::new("newer-schema");
         {
