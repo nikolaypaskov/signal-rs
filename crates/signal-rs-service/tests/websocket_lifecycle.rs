@@ -59,9 +59,17 @@ async fn close_sends_a_close_frame_and_stops() {
         .unwrap();
     let mut socket = server.accept_websocket().await;
 
-    client.close().await.unwrap();
-
-    assert!(socket.closed_within(Duration::from_secs(2)).await);
+    // The server reads the close frame and answers it.
+    let started = std::time::Instant::now();
+    let (closed, ()) = tokio::join!(socket.closed_within(Duration::from_secs(2)), async {
+        client.close().await.unwrap()
+    });
+    assert!(closed);
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "close waited {:?} for the server's answer",
+        started.elapsed()
+    );
     assert_eq!(client.state(), WebSocketState::Disconnected);
     assert!(receive(&client).await.is_err());
     assert!(client.send_request("GET", "/v1/x", None).await.is_err());
@@ -72,6 +80,32 @@ async fn close_sends_a_close_frame_and_stops() {
             .is_none()
     );
     assert_eq!(upgrades(&server), 1);
+}
+
+/// The close handshake: after its close frame the client waits for the
+/// server's before dropping the connection. Dropping it at once resets the
+/// connection if the server sends anything meanwhile, and the reset can
+/// discard what the server has not read yet.
+#[tokio::test]
+async fn closing_waits_for_the_servers_close_frame() {
+    let server = FakeServer::start().await;
+    let client = SignalWebSocket::connect(&config(&server), PATH, Some(&credentials()))
+        .await
+        .unwrap();
+    let mut socket = server.accept_websocket().await;
+
+    let (_, (unanswered, closed)) = tokio::join!(async { client.close().await.unwrap() }, async {
+        // The server is busy and has not read the close frame yet.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let unanswered = client.state();
+        (
+            unanswered,
+            socket.closed_within(Duration::from_secs(2)).await,
+        )
+    });
+    assert_eq!(unanswered, WebSocketState::Disconnecting);
+    assert!(closed);
+    assert_eq!(client.state(), WebSocketState::Disconnected);
 }
 
 #[tokio::test]

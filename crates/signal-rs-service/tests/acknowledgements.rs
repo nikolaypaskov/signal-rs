@@ -68,3 +68,41 @@ async fn an_acknowledgement_stays_on_its_connection() {
     let ack = second.response_to(id, Duration::from_secs(2)).await;
     assert_eq!(ack.and_then(|a| a.status), Some(200));
 }
+
+/// The close handshake: a client that closes waits for the server's close
+/// frame. If it dropped the connection at once, whatever the server sent
+/// meanwhile would hit a closed socket, the reply would reset the
+/// connection, and the server would lose what it had not read yet.
+#[tokio::test]
+async fn acknowledgements_sent_before_closing_reach_the_server() {
+    let server = FakeServer::start().await;
+    let client = connect(&server).await;
+    let mut socket = server.accept_websocket().await;
+
+    let mut ids = Vec::new();
+    for n in 0..50u8 {
+        ids.push(socket.send_request("PUT", "/api/v1/message", vec![n]).await);
+    }
+    for _ in 0..50 {
+        let request = client.receive_request().await.unwrap();
+        request.ack.send(200).await.unwrap();
+    }
+    // Dropped as soon as the last one is handed over.
+    drop(client);
+
+    // The server is busy for a moment, delivers one more message, and only
+    // then reads what the client sent.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    socket
+        .send_request("PUT", "/api/v1/message", vec![50])
+        .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let mut acknowledged = Vec::new();
+    while let Some(message) = socket.next_message(Duration::from_secs(2)).await {
+        if let Some(response) = message.response {
+            acknowledged.push(response.id.unwrap());
+        }
+    }
+    assert_eq!(acknowledged, ids);
+}
