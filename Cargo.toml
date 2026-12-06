@@ -1,5 +1,5 @@
 [workspace]
-resolver = "2"
+resolver = "3"
 members = [
     "crates/signal-rs-protos",
     "crates/signal-rs-protocol",
@@ -102,7 +102,8 @@ argon2 = "0.5"
 urlencoding = "2"
 hostname = "0.4"
 snow = "0.9"
-rustls = { version = "0.23", features = ["ring"] }
+# signal-rs-service installs aws-lc-rs as the crypto provider (net/tls.rs).
+rustls = { version = "0.23", features = ["aws_lc_rs"] }
 rustls-native-certs = "0.8"
 rustls-pemfile = "2"
 
