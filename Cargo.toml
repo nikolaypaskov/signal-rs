@@ -34,7 +34,7 @@ tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 prost = "0.13"
-prost-types = "0.13"
+prost-build = "0.13"
 
 # HTTP & WebSocket
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json", "stream"] }
@@ -46,7 +46,6 @@ rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl",
 # CLI
 clap = { version = "4.5", features = ["derive", "env", "wrap_help"] }
 clap_complete = "4.5"
-clap_mangen = "0.2"
 
 # TUI
 ratatui = "0.29"
@@ -62,22 +61,16 @@ inquire = "0.7"
 # Tables
 tabled = { version = "0.17", features = ["derive"] }
 
-# Fuzzy search
-nucleo = "0.5"
-
-# Clipboard & notifications
+# Clipboard
 arboard = "3"
-notify-rust = "4"
 
 # Config
-confy = "0.6"
 directories = "5"
 toml = "0.8"
 
 # Error handling
 color-eyre = "0.6"
 thiserror = "2"
-eyre = "0.6"
 
 # Logging
 tracing = "0.1"
@@ -123,7 +116,6 @@ futures = "0.3"
 url = "2"
 qr2term = "0.3"
 unicode-width = "0.2"
-unicode-segmentation = "1"
 
 # Patch crates.io to use Signal's fork of curve25519-dalek (required by libsignal)
 [patch.crates-io]

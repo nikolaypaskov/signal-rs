@@ -2177,27 +2177,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nucleo"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5262af4c94921c2646c5ac6ff7900c2af9cbb08dc26a797e18130a7019c039d4"
-dependencies = [
- "nucleo-matcher",
- "parking_lot",
- "rayon",
-]
-
-[[package]]
-name = "nucleo-matcher"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bf33f538733d1a5a3494b836ba913207f14d9d4a1d3cd67030c5061bdd2cac85"
-dependencies = [
- "memchr",
- "unicode-segmentation",
-]
-
-[[package]]
 name = "num-bigint"
 version = "0.4.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3570,8 +3549,6 @@ name = "signal-rs-protocol"
 version = "0.1.0"
 dependencies = [
  "aes",
- "aes-gcm",
- "base64 0.22.1",
  "cbc",
  "ctr",
  "curve25519-dalek",
@@ -3599,7 +3576,6 @@ version = "0.1.0"
 dependencies = [
  "prost 0.13.5",
  "prost-build 0.13.5",
- "prost-types 0.13.5",
  "serde",
 ]
 
@@ -3643,7 +3619,6 @@ dependencies = [
 name = "signal-rs-store"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
  "rpassword",
  "rusqlite",
  "serde",
@@ -3664,10 +3639,8 @@ dependencies = [
  "color-eyre",
  "crossterm 0.28.1",
  "directories",
- "nucleo",
  "prost 0.13.5",
  "ratatui",
- "serde",
  "serde_json",
  "signal-rs-manager",
  "signal-rs-protocol",
@@ -3677,7 +3650,6 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
- "unicode-segmentation",
  "unicode-width 0.2.0",
  "uuid",
  "zkgroup",
