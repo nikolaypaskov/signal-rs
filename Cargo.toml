@@ -69,7 +69,7 @@ tabled = { version = "0.22", features = ["derive"] }
 arboard = "3"
 
 # Config
-directories = "5"
+directories = "6"
 
 # Error handling
 color-eyre = "0.6"
