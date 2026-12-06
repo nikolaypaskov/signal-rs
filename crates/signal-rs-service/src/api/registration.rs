@@ -103,6 +103,8 @@ impl AccountAttributes {
                 storage: true,
                 transfer: false,
                 attachment_backfill: false,
+                // Not implemented yet, but required: the server refuses to
+                // register or link a device without it. See the field.
                 spqr: true,
             },
             discoverable_by_phone_number: true,
@@ -114,10 +116,10 @@ impl AccountAttributes {
     }
 }
 
-/// Device capability flags advertised during registration.
+/// Device capability flags advertised during registration and linking.
 ///
-/// Signal-Server expects a map of capability names to booleans.
-/// Valid capabilities: storage, transfer, attachmentBackfill, spqr.
+/// Signal-Server expects a map of capability names to booleans. It knows
+/// more than these (its `DeviceCapability`); one not sent counts as absent.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountCapabilities {
@@ -130,7 +132,13 @@ pub struct AccountCapabilities {
     /// Whether the client supports attachment backfill.
     #[serde(default)]
     pub attachment_backfill: bool,
-    /// Whether the client supports sparse post-quantum ratchet.
+    /// Whether the client supports the sparse post-quantum ratchet (SPQR).
+    ///
+    /// Signal-Server requires it of every new device (`requireForNewDevices`)
+    /// and refuses a linked device without it once the account has it, so
+    /// a client must claim it to register or link at all. This client
+    /// claims it without implementing it yet: sessions need SPQR support
+    /// before peers that use it can rely on this device.
     #[serde(default)]
     pub spqr: bool,
 }
@@ -308,5 +316,27 @@ impl<'a> RegistrationApi<'a> {
         self.http
             .post_json_unauthenticated("/v1/registration", request)
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The names the server reads. `spqr` is claimed because the server
+    /// refuses a new device without it.
+    #[test]
+    fn capabilities_use_the_servers_names() {
+        let attributes = AccountAttributes::with_registration_ids(1, 2);
+        let json = serde_json::to_value(&attributes.capabilities).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "storage": true,
+                "transfer": false,
+                "attachmentBackfill": false,
+                "spqr": true,
+            })
+        );
     }
 }

@@ -31,7 +31,6 @@ aes = { workspace = true }
 cbc = { workspace = true }
 hmac = { workspace = true }
 urlencoding = { workspace = true }
-toml = { workspace = true }
 zkgroup = { workspace = true }
 rustls = { workspace = true }
 

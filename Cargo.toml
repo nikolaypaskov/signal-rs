@@ -70,7 +70,6 @@ arboard = "3"
 
 # Config
 directories = "5"
-toml = "0.8"
 
 # Error handling
 color-eyre = "0.6"

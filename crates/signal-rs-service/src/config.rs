@@ -1,15 +1,16 @@
 //! Signal service configuration.
 //!
-//! Contains the URLs and trust roots needed to connect to the Signal service.
-//! Production values are sourced from signal-cli's `LiveConfig.java`.
-//!
-//! Supports loading overrides from a TOML config file and environment variables.
+//! Contains the URLs, keys and parameters needed to talk to the Signal
+//! service, for production and for staging. The values come from
+//! Signal-Android's `app/build.gradle.kts` (URLs, sealed-sender trust roots,
+//! zkgroup parameters) and libsignal's `rust/attest/src/constants.rs`
+//! (enclave measurements), as of December 2026. Enclave measurements change
+//! a few times a year; check them against libsignal before relying on them.
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::time::Duration;
 
-use serde::Deserialize;
+use base64::Engine as _;
 
 /// The Signal service environment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,17 +21,17 @@ pub enum ServiceEnvironment {
     Staging,
 }
 
-/// CDSI enclave MREnclave value (from signal-cli LiveConfig.java).
-///
-/// This identifies the specific enclave binary that the CDSI service is running.
-/// The client verifies this during attestation to ensure it is talking to the
-/// expected enclave code.
-pub const CDSI_MRENCLAVE: &str = "0f6fd79cdfdaa5b2e6337f534d3baf999318b0c462a7ac1f41297a3e4b424a57";
+/// zkgroup server public parameters, production.
+const ZKGROUP_PARAMS_PRODUCTION: &str = "AMhf5ywVwITZMsff/eCyudZx9JDmkkkbV6PInzG4p8x3VqVJSFiMvnvlEKWuRob/1eaIetR31IYeAbm0NdOuHH8Qi+Rexi1wLlpzIo1gstHWBfZzy1+qHRV5A4TqPp15YzBPm0WSggW6PbSn+F4lf57VCnHF7p8SvzAA2ZZJPYJURt8X7bbg+H3i+PEjH9DXItNEqs2sNcug37xZQDLm7X36nOoGPs54XsEGzPdEV+itQNGUFEjY6X9Uv+Acuks7NpyGvCoKxGwgKgE5XyJ+nNKlyHHOLb6N1NuHyBrZrgtY/JYJHRooo5CEqYKBqdFnmbTVGEkCvJKxLnjwKWf+fEPoWeQFj5ObDjcKMZf2Jm2Ae69x+ikU5gBXsRmoF94GXTLfN0/vLt98KDPnxwAQL9j5V1jGOY8jQl6MLxEs56cwXN0dqCnImzVH3TZT1cJ8SW1BRX6qIVxEzjsSGx3yxF3suAilPMqGRp4ffyopjMD1JXiKR2RwLKzizUe5e8XyGOy9fplzhw3jVzTRyUZTRSZKkMLWcQ/gv0E4aONNqs4P+NameAZYOD12qRkxosQQP5uux6B2nRyZ7sAV54DgFyLiRcq1FvwKw2EPQdk4HDoePrO/RNUbyNddnM/mMgj4FW65xCoT1LmjrIjsv/Ggdlx46ueczhMgtBunx1/w8k8V+l8LVZ8gAT6wkU5J+DPQalQguMg12Jzug3q4TbdHiGCmD9EunCwOmsLuLJkz6EcSYXtrlDEnAM+hicw7iergYLLlMXpfTdGxJCWJmP4zqUFeTTmsmhsjGBt7NiEB/9pFFEB3pSbf4iiUukw63Eo8Aqnf4iwob6X1QviCWuc8t0LUlT9vALgh/f2DPVOOmR0RW6bgRvc7DSF20V/omg+YBw==";
 
-/// SVR2 enclave MREnclave value (from signal-cli LiveConfig.java).
-///
-/// Identifies the SVR2 enclave binary for secure value recovery attestation.
-pub const SVR2_MRENCLAVE: &str = "29cd63c87bea751e3bfd0fbd401279192e2e5c99948b4ee9437eafc4968355fb";
+/// zkgroup server public parameters, staging.
+const ZKGROUP_PARAMS_STAGING: &str = "ABSY21VckQcbSXVNCGRYJcfWHiAMZmpTtTELcDmxgdFbtp/bWsSxZdMKzfCp8rvIs8ocCU3B37fT3r4Mi5qAemeGeR2X+/YmOGR5ofui7tD5mDQfstAI9i+4WpMtIe8KC3wU5w3Inq3uNWVmoGtpKndsNfwJrCg0Hd9zmObhypUnSkfYn2ooMOOnBpfdanRtrvetZUayDMSC5iSRcXKpdlukrpzzsCIvEwjwQlJYVPOQPj4V0F4UXXBdHSLK05uoPBCQG8G9rYIGedYsClJXnbrgGYG3eMTG5hnx4X4ntARBgELuMWWUEEfSK0mjXg+/2lPmWcTZWR9nkqgQQP0tbzuiPm74H2wMO4u1Wafe+UwyIlIT9L7KLS19Aw8r4sPrXZSSsOZ6s7M1+rTJN0bI5CKY2PX29y5Ok3jSWufIKcgKOnWoP67d5b2du2ZVJjpjfibNIHbT/cegy/sBLoFwtHogVYUewANUAXIaMPyCLRArsKhfJ5wBtTminG/PAvuBdJ70Z/bXVPf8TVsR292zQ65xwvWTejROW6AZX6aqucUjlENAErBme1YHmOSpU6tr6doJ66dPzVAWIanmO/5mgjNEDeK7DDqQdB1xd03HT2Qs2TxY3kCK8aAb/0iM0HQiXjxZ9HIgYhbtvGEnDKW5ILSUydqH/KBhW4Pb0jZWnqN/YgbWDKeJxnDbYcUob5ZY5Lt5ZCMKuaGUvCJRrCtuugSMaqjowCGRempsDdJEt+cMaalhZ6gczklJB/IbdwENW9KeVFPoFNFzhxWUIS5ML9riVYhAtE6JE5jX0xiHNVIIPthb458cfA8daR0nYfYAUKogQArm0iBezOO+mPk5vCNWI+wwkyFCqNDXz/qxl1gAntuCJtSfq9OC3NkdhQlgYQ==";
+
+fn base64(encoded: &str) -> Vec<u8> {
+    base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .expect("a valid built-in base64 constant")
+}
 
 /// Configuration for connecting to a Signal service instance.
 ///
@@ -59,10 +60,12 @@ pub struct ServiceConfig {
     /// Serialized zkgroup server public params for Groups v2 operations.
     pub zkgroup_server_public_params: Vec<u8>,
 
-    /// The CDSI enclave MREnclave hex string.
+    /// The measurement (MRENCLAVE, hex) of the CDSI enclave: attestation
+    /// proves the service runs this code.
     pub cdsi_mrenclave: String,
 
-    /// The SVR2 enclave MREnclave hex strings (multiple for migration).
+    /// The measurements of the SVR2 enclaves, current first; an older one
+    /// stays while data migrates from it.
     pub svr2_mrenclaves: Vec<String>,
 
     /// Certificate authorities (PEM) trusted next to Signal's own roots, for
@@ -109,11 +112,7 @@ impl Timeouts {
 
 impl ServiceConfig {
     /// Create a configuration for the production Signal service.
-    ///
-    /// URLs and public parameters are sourced from signal-android / signal-cli.
     pub fn production() -> Self {
-        use base64::Engine as _;
-
         let mut cdn_urls = HashMap::new();
         cdn_urls.insert(0, "https://cdn.signal.org".to_string());
         cdn_urls.insert(2, "https://cdn2.signal.org".to_string());
@@ -125,37 +124,33 @@ impl ServiceConfig {
             storage_url: "https://storage.signal.org".to_string(),
             cdsi_url: "https://cdsi.signal.org".to_string(),
             svr2_url: "https://svr2.signal.org".to_string(),
-            // Unidentified sender trust root public keys (base64-decoded).
-            // These are the server's signing keys for sealed-sender certificates.
-            // Values from signal-cli LiveConfig.java.
+            // The server's keys for sealed-sender certificates: a certificate
+            // is rejected unless it chains to one of these.
             unidentified_sender_trust_roots: vec![
-                base64::engine::general_purpose::STANDARD
-                    .decode("BXu6QIKVz5MA8gstzfOgRQGqyLqOwNKHL6INkv3IHWMF")
-                    .unwrap_or_default(),
-                base64::engine::general_purpose::STANDARD
-                    .decode("BUkY0I+9+oPgDCn4+Ac6Iu813yvqkDr/ga8DzLxFxuk6")
-                    .unwrap_or_default(),
+                base64("BXu6QIKVz5MA8gstzfOgRQGqyLqOwNKHL6INkv3IHWMF"),
+                base64("BUkY0I+9+oPgDCn4+Ac6Iu813yvqkDr/ga8DzLxFxuk6"),
             ],
-            // The zkgroup server public params (base64-decoded).
-            // Used for Groups v2 credential operations.
-            // Value from signal-android LiveConfig.
-            zkgroup_server_public_params: Vec::new(),
-            cdsi_mrenclave: CDSI_MRENCLAVE.to_string(),
-            svr2_mrenclaves: vec![SVR2_MRENCLAVE.to_string()],
+            zkgroup_server_public_params: base64(ZKGROUP_PARAMS_PRODUCTION),
+            cdsi_mrenclave: "15637fa1e54fe655176d3df1a9f94b87c01ed377acaa570682dc5d72c95ef07b"
+                .to_string(),
+            svr2_mrenclaves: vec![
+                // 2026Q3, then 2026Q2.
+                "fdbbacdc0c043d0d53fe1440f62728de0386f45ab0a275bd8f99e03a02af355e".to_string(),
+                "ced8217b26228e4b210c985786999d095c4958a94faf37b14acaf25c4cbb02a4".to_string(),
+            ],
             extra_root_certificates: None,
             timeouts: Timeouts::default(),
         }
     }
 
-    /// Create a configuration for the staging Signal service.
-    ///
-    /// Placeholder -- staging URLs are not publicly documented.
+    /// Create a configuration for Signal's staging service, which the
+    /// official clients' staging builds use: accounts there are separate
+    /// from production ones.
     pub fn staging() -> Self {
-        use base64::Engine as _;
-
         let mut cdn_urls = HashMap::new();
         cdn_urls.insert(0, "https://cdn-staging.signal.org".to_string());
         cdn_urls.insert(2, "https://cdn2-staging.signal.org".to_string());
+        cdn_urls.insert(3, "https://cdn3-staging.signal.org".to_string());
 
         Self {
             service_url: "https://chat.staging.signal.org".to_string(),
@@ -163,19 +158,16 @@ impl ServiceConfig {
             storage_url: "https://storage-staging.signal.org".to_string(),
             cdsi_url: "https://cdsi.staging.signal.org".to_string(),
             svr2_url: "https://svr2.staging.signal.org".to_string(),
-            // Values from signal-cli StagingConfig.java. Sealed-sender
-            // certificates are rejected unless they chain to one of these.
             unidentified_sender_trust_roots: vec![
-                base64::engine::general_purpose::STANDARD
-                    .decode("BbqY1DzohE4NUZoVF+L18oUPrK3kILllLEJh2UnPSsEx")
-                    .unwrap_or_default(),
-                base64::engine::general_purpose::STANDARD
-                    .decode("BYhU6tPjqP46KGZEzRs1OL4U39V5dlPJ/X09ha4rErkm")
-                    .unwrap_or_default(),
+                base64("BbqY1DzohE4NUZoVF+L18oUPrK3kILllLEJh2UnPSsEx"),
+                base64("BYhU6tPjqP46KGZEzRs1OL4U39V5dlPJ/X09ha4rErkm"),
             ],
-            zkgroup_server_public_params: Vec::new(),
-            cdsi_mrenclave: String::new(),
-            svr2_mrenclaves: Vec::new(),
+            zkgroup_server_public_params: base64(ZKGROUP_PARAMS_STAGING),
+            cdsi_mrenclave: "6d9b9649fa3a337754a98059c66d48ac77aaca5299d3b27d6ed1e646c7c81c0a"
+                .to_string(),
+            svr2_mrenclaves: vec![
+                "0ff2d7d4efbe7cfc24ac069a16fba898928dbe6c40d500c8b6da55733c727d6e".to_string(),
+            ],
             extra_root_certificates: None,
             timeouts: Timeouts::default(),
         }
@@ -216,145 +208,6 @@ impl ServiceConfig {
         let base = self.svr2_url.replace("https://", "wss://");
         format!("{base}/v1/{mrenclave}")
     }
-
-    /// Load a config from a TOML file, starting from production defaults and
-    /// overriding only the fields present in the file.
-    ///
-    /// Returns `Ok(None)` if the file does not exist.
-    pub fn from_toml(path: &Path) -> Result<Option<Self>, String> {
-        if !path.exists() {
-            return Ok(None);
-        }
-        let contents = std::fs::read_to_string(path)
-            .map_err(|e| format!("failed to read config file {}: {e}", path.display()))?;
-        let file_config: TomlServiceConfig = toml::from_str(&contents)
-            .map_err(|e| format!("failed to parse config file {}: {e}", path.display()))?;
-
-        let mut config = Self::production();
-        file_config.apply_to(&mut config);
-        Ok(Some(config))
-    }
-
-    /// Apply environment variable overrides to this config.
-    ///
-    /// Recognized variables:
-    /// - `SIGNAL_SERVICE_URL` -- overrides `service_url`
-    /// - `SIGNAL_CDN_URL` -- overrides CDN 0
-    /// - `SIGNAL_CDN2_URL` -- overrides CDN 2
-    /// - `SIGNAL_CDN3_URL` -- overrides CDN 3
-    /// - `SIGNAL_STORAGE_URL` -- overrides `storage_url`
-    /// - `SIGNAL_CDSI_URL` -- overrides `cdsi_url`
-    /// - `SIGNAL_SVR2_URL` -- overrides `svr2_url`
-    pub fn apply_env_overrides(&mut self) {
-        self.apply_overrides(|name| std::env::var(name).ok());
-    }
-
-    /// Apply the overrides that `lookup` finds for the variables listed at
-    /// [`Self::apply_env_overrides`].
-    pub fn apply_overrides(&mut self, lookup: impl Fn(&str) -> Option<String>) {
-        if let Some(v) = lookup("SIGNAL_SERVICE_URL") {
-            self.service_url = v;
-        }
-        if let Some(v) = lookup("SIGNAL_CDN_URL") {
-            self.cdn_urls.insert(0, v);
-        }
-        if let Some(v) = lookup("SIGNAL_CDN2_URL") {
-            self.cdn_urls.insert(2, v);
-        }
-        if let Some(v) = lookup("SIGNAL_CDN3_URL") {
-            self.cdn_urls.insert(3, v);
-        }
-        if let Some(v) = lookup("SIGNAL_STORAGE_URL") {
-            self.storage_url = v;
-        }
-        if let Some(v) = lookup("SIGNAL_CDSI_URL") {
-            self.cdsi_url = v;
-        }
-        if let Some(v) = lookup("SIGNAL_SVR2_URL") {
-            self.svr2_url = v;
-        }
-    }
-
-    /// Load config with the standard precedence: file -> env vars -> defaults.
-    ///
-    /// Looks for a config file at `$SIGNAL_RS_CONFIG` or
-    /// `~/.config/signal-rs/config.toml`. Then applies environment variable
-    /// overrides on top.
-    pub fn load() -> Self {
-        let file_path = std::env::var("SIGNAL_RS_CONFIG")
-            .ok()
-            .map(std::path::PathBuf::from)
-            .or_else(dirs_config_path);
-
-        let mut config = if let Some(path) = file_path {
-            match Self::from_toml(&path) {
-                Ok(Some(c)) => c,
-                Ok(None) => Self::production(),
-                Err(e) => {
-                    tracing::warn!("failed to load config file, using defaults: {e}");
-                    Self::production()
-                }
-            }
-        } else {
-            Self::production()
-        };
-
-        config.apply_env_overrides();
-        config
-    }
-}
-
-/// Optional TOML file structure for overriding service config fields.
-#[derive(Debug, Deserialize, Default)]
-#[serde(default)]
-struct TomlServiceConfig {
-    service_url: Option<String>,
-    storage_url: Option<String>,
-    cdsi_url: Option<String>,
-    svr2_url: Option<String>,
-    cdn_url: Option<String>,
-    cdn2_url: Option<String>,
-    cdn3_url: Option<String>,
-}
-
-impl TomlServiceConfig {
-    fn apply_to(&self, config: &mut ServiceConfig) {
-        if let Some(v) = &self.service_url {
-            config.service_url = v.clone();
-        }
-        if let Some(v) = &self.storage_url {
-            config.storage_url = v.clone();
-        }
-        if let Some(v) = &self.cdsi_url {
-            config.cdsi_url = v.clone();
-        }
-        if let Some(v) = &self.svr2_url {
-            config.svr2_url = v.clone();
-        }
-        if let Some(v) = &self.cdn_url {
-            config.cdn_urls.insert(0, v.clone());
-        }
-        if let Some(v) = &self.cdn2_url {
-            config.cdn_urls.insert(2, v.clone());
-        }
-        if let Some(v) = &self.cdn3_url {
-            config.cdn_urls.insert(3, v.clone());
-        }
-    }
-}
-
-/// Return the default config file path: `~/.config/signal-rs/config.toml`.
-///
-/// On macOS this uses `$HOME/.config/signal-rs/config.toml` (XDG-style)
-/// rather than `~/Library/Application Support` for consistency with other
-/// Signal CLI implementations.
-fn dirs_config_path() -> Option<std::path::PathBuf> {
-    std::env::var("HOME").ok().map(|home| {
-        Path::new(&home)
-            .join(".config")
-            .join("signal-rs")
-            .join("config.toml")
-    })
 }
 
 #[cfg(test)]
@@ -374,6 +227,42 @@ mod tests {
     }
 
     #[test]
+    fn zkgroup_parameters_parse() {
+        for config in [ServiceConfig::production(), ServiceConfig::staging()] {
+            let params: zkgroup::ServerPublicParams =
+                zkgroup::deserialize(&config.zkgroup_server_public_params).unwrap();
+            let _ = params;
+        }
+    }
+
+    #[test]
+    fn enclave_measurements_are_32_bytes_of_hex() {
+        for config in [ServiceConfig::production(), ServiceConfig::staging()] {
+            assert!(!config.svr2_mrenclaves.is_empty());
+            for m in std::iter::once(&config.cdsi_mrenclave).chain(&config.svr2_mrenclaves) {
+                assert_eq!(m.len(), 64, "{m}");
+                assert!(m.bytes().all(|b| b.is_ascii_hexdigit()), "{m}");
+            }
+        }
+    }
+
+    #[test]
+    fn staging_is_not_production() {
+        let (production, staging) = (ServiceConfig::production(), ServiceConfig::staging());
+        assert_eq!(staging.service_url, "https://chat.staging.signal.org");
+        assert_eq!(production.cdn_urls.len(), staging.cdn_urls.len());
+        assert_ne!(
+            production.zkgroup_server_public_params,
+            staging.zkgroup_server_public_params
+        );
+        assert_ne!(
+            production.unidentified_sender_trust_roots,
+            staging.unidentified_sender_trust_roots
+        );
+        assert_ne!(production.cdsi_mrenclave, staging.cdsi_mrenclave);
+    }
+
+    #[test]
     fn production_config_has_expected_urls() {
         let config = ServiceConfig::production();
         assert_eq!(config.service_url, "https://chat.signal.org");
@@ -387,57 +276,6 @@ mod tests {
         let ws = config.ws_url("/v1/websocket/");
         assert!(ws.starts_with("wss://"));
         assert!(ws.ends_with("/v1/websocket/"));
-    }
-
-    #[test]
-    fn from_toml_nonexistent_file_returns_none() {
-        let result = ServiceConfig::from_toml(Path::new("/nonexistent/config.toml"));
-        assert!(result.unwrap().is_none());
-    }
-
-    #[test]
-    fn from_toml_overrides_service_url() {
-        let dir = test_dir("overrides");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("config.toml");
-        std::fs::write(&path, "service_url = \"https://custom.example.com\"\n").unwrap();
-
-        let config = ServiceConfig::from_toml(&path).unwrap().unwrap();
-        assert_eq!(config.service_url, "https://custom.example.com");
-        // Other fields should retain production defaults
-        assert_eq!(config.storage_url, "https://storage.signal.org");
-
-        std::fs::remove_file(&path).ok();
-        std::fs::remove_dir(&dir).ok();
-    }
-
-    #[test]
-    fn from_toml_empty_file_returns_defaults() {
-        let dir = test_dir("empty");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("config.toml");
-        std::fs::write(&path, "").unwrap();
-
-        let config = ServiceConfig::from_toml(&path).unwrap().unwrap();
-        assert_eq!(config.service_url, "https://chat.signal.org");
-
-        std::fs::remove_file(&path).ok();
-        std::fs::remove_dir(&dir).ok();
-    }
-
-    #[test]
-    fn overrides_replace_only_what_is_set() {
-        // Through a lookup, not the process environment: tests run in
-        // parallel threads, and changing the environment is unsound there.
-        let mut config = ServiceConfig::production();
-        config.apply_overrides(|name| match name {
-            "SIGNAL_SERVICE_URL" => Some("https://env.example.com".into()),
-            "SIGNAL_CDN2_URL" => Some("https://cdn2.example.com".into()),
-            _ => None,
-        });
-        assert_eq!(config.service_url, "https://env.example.com");
-        assert_eq!(config.cdn_urls[&2], "https://cdn2.example.com");
-        assert_eq!(config.storage_url, ServiceConfig::production().storage_url);
     }
 
     #[test]
@@ -467,13 +305,5 @@ mod tests {
             config.ws_url("/v1/websocket/"),
             "ws://127.0.0.1:8080/v1/websocket/"
         );
-    }
-
-    /// A directory of the test's own, so parallel tests do not share files.
-    fn test_dir(name: &str) -> std::path::PathBuf {
-        std::env::temp_dir().join(format!(
-            "signal-rs-test-config-{name}-{}",
-            std::process::id()
-        ))
     }
 }
