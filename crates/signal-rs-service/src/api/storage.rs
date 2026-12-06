@@ -6,7 +6,7 @@
 //! The storage service runs on a separate host (storage.signal.org) and uses
 //! its own credentials obtained from `GET /v1/storage/auth` on the chat server.
 //!
-//! Endpoints (base: https://storage.signal.org):
+//! Endpoints (base: <https://storage.signal.org>):
 //! - GET    /v1/storage/manifest         -- get the storage manifest
 //! - PUT    /v1/storage/manifest         -- write the storage manifest
 //! - PUT    /v1/storage/read             -- read specific storage records
@@ -54,7 +54,7 @@ pub async fn get_storage_auth(http: &HttpClient) -> Result<StorageServiceCredent
 pub struct StorageApi<'a> {
     /// The HTTP client (used for its TLS config and reqwest inner client).
     http: &'a HttpClient,
-    /// The storage service base URL (e.g. "https://storage.signal.org").
+    /// The storage service base URL (e.g. `https://storage.signal.org`).
     base_url: String,
     /// Storage-specific credentials (username:password for Basic auth).
     credentials: StorageServiceCredentials,

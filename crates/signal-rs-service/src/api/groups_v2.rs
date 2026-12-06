@@ -8,7 +8,7 @@
 //! - GET    /v1/groups/joined_at_version -- get the version at which we joined
 //! - GET    /v1/certificate/auth/group   -- get group auth credentials
 //!
-//! Base URL: https://storage.signal.org (groups endpoint lives on storage service)
+//! Base URL: <https://storage.signal.org> (groups endpoint lives on storage service)
 
 use base64::Engine;
 use bytes::Bytes;

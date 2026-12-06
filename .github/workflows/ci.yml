@@ -6,49 +6,144 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+# A newer push to the same pull request supersedes the running checks.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
 
-jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [rust-linux-checks, macos-latest]
-    runs-on: ${{ matrix.os }}
+# Linux jobs run on the development laptop (`rust-linux-checks`): one
+# disposable 3-vCPU, 4 GiB guest per job, at most two at a time. The memory
+# limit is why those jobs build with one job and link with lld.
 
+jobs:
+  lint:
+    name: Lint (fmt, advisories, clippy, docs)
+    runs-on: rust-linux-checks
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
         with:
           toolchain: "1.88"
-          components: clippy
+          components: clippy, rustfmt
 
-      - name: Install dependencies (Ubuntu)
-        if: runner.os == 'Linux'
+      # Checks that need no compilation run first.
+      - name: Formatting
+        run: cargo fmt --all -- --check
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
+        with:
+          tool: cargo-deny@0.22.3
+
+      - name: Dependency advisories
+        run: cargo deny --locked check advisories
+
+      - name: Install build dependencies
         run: sudo apt-get update && sudo apt-get install -y cmake protobuf-compiler lld
 
-      - name: Install dependencies (macOS)
-        if: runner.os == 'macOS'
-        run: brew install cmake protobuf
-
-      - uses: Swatinem/rust-cache@v2
-
       - name: Configure Cargo for the Linux runner
-        if: runner.os == 'Linux'
         run: |
           {
             echo 'CARGO_BUILD_JOBS=1'
             echo 'RUSTFLAGS=-C link-arg=-fuse-ld=lld'
           } >> "$GITHUB_ENV"
 
-      - name: Build
-        run: cargo build --locked
-
-      - name: Test
-        run: cargo test --locked
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Clippy
-        run: cargo clippy --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Docs
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps --locked
+
+  test:
+    name: Build and test (Linux)
+    runs-on: rust-linux-checks
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: "1.88"
+
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake protobuf-compiler lld
+
+      - name: Configure Cargo for the Linux runner
+        run: |
+          {
+            echo 'CARGO_BUILD_JOBS=1'
+            echo 'RUSTFLAGS=-C link-arg=-fuse-ld=lld'
+          } >> "$GITHUB_ENV"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Build
+        run: cargo build --workspace --locked
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+  macos:
+    name: Build and test (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: "1.88"
+
+      - name: Install build dependencies
+        run: brew install cmake protobuf
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Build
+        run: cargo build --workspace --locked
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+  # New lints and compiler warnings show up here before they reach the pinned
+  # toolchain. A failure is reported on the run but does not fail the workflow.
+  stable:
+    name: Latest stable (non-blocking)
+    needs: lint
+    runs-on: rust-linux-checks
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
+        with:
+          toolchain: stable
+          components: clippy
+
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake protobuf-compiler lld
+
+      - name: Configure Cargo for the Linux runner
+        run: |
+          {
+            echo 'CARGO_BUILD_JOBS=1'
+            echo 'RUSTFLAGS=-C link-arg=-fuse-ld=lld'
+          } >> "$GITHUB_ENV"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings

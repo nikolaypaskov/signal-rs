@@ -387,7 +387,7 @@ impl ManagerImpl {
     ///
     /// The returned `SignalWebSocket` has built-in keepalive and automatic
     /// reconnection, so it can be held open for the lifetime of the
-    /// application.  Use [`process_incoming_ws_request`] to handle each
+    /// application.  Use [`Self::process_incoming_ws_request`] to handle each
     /// incoming request from the pipe.
     pub async fn connect_message_pipe(
         &self,

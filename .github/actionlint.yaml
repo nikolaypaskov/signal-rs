@@ -1,0 +1,4 @@
+# Labels of the self-hosted runners this repository uses, for actionlint.
+self-hosted-runner:
+  labels:
+    - rust-linux-checks

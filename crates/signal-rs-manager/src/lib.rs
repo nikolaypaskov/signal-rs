@@ -10,8 +10,8 @@
 //! - Profile updates
 //! - Pre-key refresh and maintenance jobs
 //!
-//! The main entry point is the [`SignalManager`] trait, which defines all
-//! operations available to the frontend. [`ManagerImpl`] provides the
+//! The main entry point is the [`SignalManager`](manager::SignalManager) trait, which defines all
+//! operations available to the frontend. [`ManagerImpl`](manager::ManagerImpl) provides the
 //! concrete implementation.
 
 pub mod context;
