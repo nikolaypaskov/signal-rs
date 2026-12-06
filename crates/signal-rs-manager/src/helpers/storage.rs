@@ -563,7 +563,20 @@ fn merge_contact(
         return Ok(());
     }
 
-    let mut recipient = db.get_or_create_recipient(&contact.aci)?;
+    // The record links the ACI to a number, PNI and username: merge the rows
+    // that hold each of them.
+    let non_empty = |s: &str| (!s.is_empty()).then(|| s.to_owned());
+    let (pni, number, username) = (
+        non_empty(&contact.pni),
+        non_empty(&contact.e164),
+        non_empty(&contact.username),
+    );
+    let mut recipient = db.resolve_recipient(signal_rs_store::RecipientIds {
+        aci: Some(&contact.aci),
+        pni: pni.as_deref(),
+        number: number.as_deref(),
+        username: username.as_deref(),
+    })?;
 
     // Update storage reference
     recipient.storage_id = Some(storage_id.to_vec());
@@ -988,6 +1001,30 @@ mod tests {
     }
 
     // ---- merge_contact tests ----
+
+    #[test]
+    fn merge_contact_merges_the_rows_the_record_links() {
+        let db = Database::open_in_memory().unwrap();
+        let aci = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+        // Known by number (we wrote to it) and by ACI (they wrote to us).
+        let by_number = db
+            .get_or_create_recipient_by_number("+15551234567")
+            .unwrap();
+        let by_aci = db.get_or_create_recipient(aci).unwrap();
+
+        let contact = ContactRecord {
+            aci: aci.to_string(),
+            e164: "+15551234567".to_string(),
+            given_name: "Alice".to_string(),
+            ..Default::default()
+        };
+        merge_contact(&db, &[0x01; 16], &contact).unwrap();
+
+        let r = db.get_recipient_by_aci(aci).unwrap().unwrap();
+        assert_eq!(r.id, by_aci.id);
+        assert_eq!(r.number.as_deref(), Some("+15551234567"));
+        assert!(db.get_recipient_by_id(by_number.id).unwrap().is_none());
+    }
 
     #[test]
     fn merge_contact_creates_new_recipient() {

@@ -18,3 +18,4 @@ pub use error::StoreError;
 pub use lock::InstanceLock;
 pub use stores::identity_stores::IdentityStores;
 pub use stores::message_store::MessageCursor;
+pub use stores::recipient_store::RecipientIds;

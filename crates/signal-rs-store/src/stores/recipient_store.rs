@@ -10,7 +10,45 @@ use crate::database::Database;
 use crate::error::{Result, StoreError};
 use crate::models::recipient::Recipient;
 
-/// Recipient store operations on the database.
+/// Identifiers of one account, from a source that links them: CDSI, a
+/// contacts sync or a storage record. Each is unique to one recipient.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RecipientIds<'a> {
+    /// The account identity (ACI).
+    pub aci: Option<&'a str>,
+    /// The phone number identity (PNI).
+    pub pni: Option<&'a str>,
+    /// The phone number (E.164).
+    pub number: Option<&'a str>,
+    /// The username.
+    pub username: Option<&'a str>,
+}
+
+/// Columns that describe a recipient, kept from a merged row when the row it
+/// is merged into has none (see [`Database::merge_recipients`]).
+const DESCRIPTIVE_COLUMNS: &[&str] = &[
+    "storage_record",
+    "profile_key",
+    "profile_key_credential",
+    "given_name",
+    "family_name",
+    "nick_name",
+    "color",
+    "discoverable",
+    "nick_name_given_name",
+    "nick_name_family_name",
+    "note",
+    "profile_phone_number_sharing",
+    "profile_given_name",
+    "profile_family_name",
+    "profile_about",
+    "profile_about_emoji",
+    "profile_avatar_url_path",
+    "profile_mobile_coin_address",
+    "profile_unidentified_access_mode",
+    "profile_capabilities",
+];
+
 impl Database {
     /// Get a recipient by primary key.
     pub fn get_recipient_by_id(&self, id: i64) -> Result<Option<Recipient>> {
@@ -321,9 +359,29 @@ impl Database {
     ///
     /// If both have a conversation, the secondary's messages move into the
     /// primary's; a message stored under both (same timestamp) is kept once.
+    /// What only the secondary knew (an identifier, a name, a profile key) is
+    /// kept, and if either was blocked or shared our profile, the result is.
     pub fn merge_recipients(&self, primary_id: i64, secondary_id: i64) -> Result<()> {
         debug!(primary_id, secondary_id, "merging recipients");
         self.write_transaction(|| {
+            let secondary = self
+                .get_recipient_by_id(secondary_id)?
+                .ok_or_else(|| StoreError::NotFound(format!("recipient with id {secondary_id}")))?;
+            let fill = DESCRIPTIVE_COLUMNS
+                .iter()
+                .map(|c| format!("{c} = COALESCE({c}, (SELECT {c} FROM recipient WHERE _id = ?2))"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.conn().execute(
+                &format!(
+                    "UPDATE recipient SET {fill},
+                         blocked = max(blocked, (SELECT blocked FROM recipient WHERE _id = ?2)),
+                         profile_sharing = max(profile_sharing,
+                             (SELECT profile_sharing FROM recipient WHERE _id = ?2))
+                     WHERE _id = ?1"
+                ),
+                rusqlite::params![primary_id, secondary_id],
+            )?;
             // Update message sender references.
             self.conn().execute(
                 "UPDATE message SET sender_id = ?1 WHERE sender_id = ?2",
@@ -368,10 +426,122 @@ impl Database {
                 "UPDATE group_v2_member SET recipient_id = ?1 WHERE recipient_id = ?2",
                 rusqlite::params![primary_id, secondary_id],
             )?;
-            // Delete the secondary recipient.
+            // Delete the secondary recipient, then give its identifiers (unique,
+            // so not before) to the primary where it has none.
             self.conn()
                 .execute("DELETE FROM recipient WHERE _id = ?1", [secondary_id])?;
+            self.conn().execute(
+                "UPDATE recipient SET
+                     aci = COALESCE(aci, ?2), pni = COALESCE(pni, ?3),
+                     number = COALESCE(number, ?4), username = COALESCE(username, ?5),
+                     storage_id = COALESCE(storage_id, ?6)
+                 WHERE _id = ?1",
+                rusqlite::params![
+                    primary_id,
+                    secondary.aci,
+                    secondary.pni,
+                    secondary.number,
+                    secondary.username,
+                    secondary.storage_id,
+                ],
+            )?;
             Ok(())
+        })
+    }
+
+    /// The one recipient that `ids` belong to, created if none matches.
+    ///
+    /// Rows that each hold some of the identifiers (say, one created from a
+    /// phone number and one from an incoming message) are merged into one,
+    /// the ACI's row if there is one, with their conversations. An
+    /// identifier held by a row with a different ACI has moved to this
+    /// account (a number or username changed hands) and is taken from it.
+    pub fn resolve_recipient(&self, ids: RecipientIds<'_>) -> Result<Recipient> {
+        debug!(?ids, "resolving recipient");
+        if ids.aci.is_none() && ids.pni.is_none() && ids.number.is_none() && ids.username.is_none()
+        {
+            return Err(StoreError::InvalidData(
+                "a recipient needs at least one identifier".into(),
+            ));
+        }
+        self.write_transaction(|| {
+            let lookup =
+                |value: Option<&str>, find: fn(&Self, &str) -> Result<Option<Recipient>>| {
+                    value
+                        .map(|v| find(self, v))
+                        .transpose()
+                        .map(Option::flatten)
+                };
+            let by_aci = lookup(ids.aci, Self::get_recipient_by_aci)?;
+            let others = [
+                ("pni", lookup(ids.pni, Self::get_recipient_by_pni)?),
+                ("number", lookup(ids.number, Self::get_recipient_by_number)?),
+                (
+                    "username",
+                    lookup(ids.username, Self::get_recipient_by_username)?,
+                ),
+            ];
+            // Whose identifiers these are: the given ACI, or else the ACI of
+            // the first row found that has one.
+            let account = ids.aci.map(str::to_owned).or_else(|| {
+                others
+                    .iter()
+                    .find_map(|(_, row)| row.as_ref().and_then(|r| r.aci.clone()))
+            });
+
+            let mut primary = by_aci.map(|r| r.id);
+            let mut merged = Vec::new();
+            for (column, row) in others {
+                let Some(row) = row else { continue };
+                if primary == Some(row.id) || merged.contains(&row.id) {
+                    continue;
+                }
+                match (&row.aci, &account) {
+                    (Some(theirs), Some(ours)) if theirs != ours => {
+                        debug!(column, from = row.id, "identifier moved to another account");
+                        self.conn().execute(
+                            &format!("UPDATE recipient SET {column} = NULL WHERE _id = ?1"),
+                            [row.id],
+                        )?;
+                    }
+                    // The account's own row comes first.
+                    (Some(_), _) => {
+                        if let Some(previous) = primary.replace(row.id) {
+                            merged.push(previous);
+                        }
+                    }
+                    (None, _) => match primary {
+                        Some(_) => merged.push(row.id),
+                        None => primary = Some(row.id),
+                    },
+                }
+            }
+
+            let id = match primary {
+                Some(id) => id,
+                None => {
+                    self.conn()
+                        .execute("INSERT INTO recipient DEFAULT VALUES", [])?;
+                    self.conn().last_insert_rowid()
+                }
+            };
+            for secondary in merged {
+                debug!(
+                    primary = id,
+                    secondary, "merging recipients that are one account"
+                );
+                self.merge_recipients(id, secondary)?;
+            }
+            self.conn().execute(
+                "UPDATE recipient SET
+                     aci = COALESCE(?2, aci), pni = COALESCE(?3, pni),
+                     number = COALESCE(?4, number), username = COALESCE(?5, username)
+                 WHERE _id = ?1",
+                rusqlite::params![id, ids.aci, ids.pni, ids.number, ids.username],
+            )?;
+            self.get_recipient_by_id(id)?.ok_or_else(|| {
+                StoreError::NotFound(format!("recipient with id {id} not found after resolving"))
+            })
         })
     }
 
@@ -419,9 +589,9 @@ impl Database {
 
     /// Upsert a recipient from a storage sync contact record.
     ///
-    /// Looks up an existing recipient by ACI. If found, updates all supplied
-    /// fields. If not found, inserts a new row. Uses a single SQL statement
-    /// with `INSERT ... ON CONFLICT DO UPDATE` for atomicity.
+    /// Finds the recipient by every identifier given, merging rows that are
+    /// the same account (see [`Database::resolve_recipient`]), then updates
+    /// the supplied fields, all in one transaction.
     #[allow(clippy::too_many_arguments)]
     pub fn upsert_recipient_from_sync(
         &self,
@@ -446,6 +616,16 @@ impl Database {
         note: Option<&str>,
     ) -> Result<Recipient> {
         debug!(aci, "upsert recipient from sync");
+        self.write_transaction(|| {
+        // Merge the rows these identifiers are spread over first, so that
+        // the statement below updates the one row and no other row holds the
+        // number, PNI or username.
+        self.resolve_recipient(RecipientIds {
+            aci: Some(aci),
+            pni,
+            number,
+            username,
+        })?;
         self.conn().execute(
             "INSERT INTO recipient (
                 aci, storage_id, storage_record, number, pni, username,
@@ -504,6 +684,7 @@ impl Database {
 
         self.get_recipient_by_aci(aci)?.ok_or_else(|| {
             StoreError::NotFound(format!("recipient with aci {aci} not found after upsert"))
+        })
         })
     }
 

@@ -200,14 +200,15 @@ impl RecipientHelper {
             Ok((results, _token)) => {
                 for result in results {
                     if let Some(aci) = result.aci {
-                        // Create or update the recipient in the store
-                        let r = db.get_or_create_recipient_by_number(&result.e164)?;
-                        let mut r = r;
-                        r.aci = Some(aci.to_string());
-                        if let Some(pni) = result.pni {
-                            r.pni = Some(pni.to_string());
-                        }
-                        db.update_recipient(&r)?;
+                        // The number, ACI and PNI are one account: merge the
+                        // rows that hold each of them.
+                        let (aci, pni) = (aci.to_string(), result.pni.map(|p| p.to_string()));
+                        db.resolve_recipient(signal_rs_store::RecipientIds {
+                            aci: Some(&aci),
+                            pni: pni.as_deref(),
+                            number: Some(&result.e164),
+                            username: None,
+                        })?;
                         info!(e164 = %result.e164, %aci, "discovered contact");
                     }
                 }
