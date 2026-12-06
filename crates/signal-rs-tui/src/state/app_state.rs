@@ -196,8 +196,8 @@ pub struct AppState {
     /// Emoji reaction input mode: when true, the next character is treated as a reaction.
     pub emoji_input_mode: bool,
 
-    /// Oldest loaded message timestamp for pagination (load-more-on-scroll-up).
-    pub oldest_loaded_timestamp: Option<i64>,
+    /// Where the next page of older messages starts (load-more-on-scroll-up).
+    pub oldest_loaded: Option<signal_rs_store::MessageCursor>,
 
     /// Whether there are potentially more messages to load (pagination).
     pub has_more_messages: bool,
@@ -470,7 +470,7 @@ impl AppState {
             pending_attachments: Vec::new(),
             edit_message: None,
             emoji_input_mode: false,
-            oldest_loaded_timestamp: None,
+            oldest_loaded: None,
             has_more_messages: false,
             viewed_once_messages: HashSet::new(),
             clipboard: None,
@@ -545,7 +545,7 @@ impl AppState {
             self.active_chat = None;
             self.active_thread_id = None;
             self.reply_to = None;
-            self.oldest_loaded_timestamp = None;
+            self.oldest_loaded = None;
             self.has_more_messages = false;
         }
     }

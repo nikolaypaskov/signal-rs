@@ -11,8 +11,8 @@ use serde::{Deserialize, Serialize};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
-use signal_rs_store::Database;
 use signal_rs_store::models::message::MessageType;
+use signal_rs_store::{Database, StoreError};
 
 use crate::error::Result;
 use crate::types::{Message, QuoteRef};
@@ -557,7 +557,7 @@ impl ReceiveHelper {
                 sticker_emoji.to_string()
             };
 
-            let msg_id = db.insert_message_with_expiry(
+            let msg_id = match db.insert_message_with_expiry(
                 thread.id,
                 Some(sender.id),
                 timestamp as i64,
@@ -568,7 +568,14 @@ impl ReceiveHelper {
                 expires_in,
                 None,
                 expires_at,
-            )?;
+            ) {
+                Ok(id) => id,
+                Err(StoreError::DuplicateMessage { .. }) => {
+                    debug!(%sender_uuid, timestamp, "duplicate sticker message, skipping");
+                    return Ok(None);
+                }
+                Err(e) => return Err(e.into()),
+            };
 
             db.update_thread_on_message(thread.id, timestamp as i64, true)?;
 
@@ -836,10 +843,11 @@ impl ReceiveHelper {
             ((eat - now_millis) / 1000).max(0)
         });
 
-        // Insert as an outgoing message (sender_id = None for our own messages)
-        let _msg_id = db.insert_message_with_expiry(
+        // Insert as an outgoing message (sender_id None: we sent it). The same
+        // transcript can arrive more than once.
+        match db.insert_message_with_expiry(
             thread.id,
-            None, // outgoing
+            None,
             timestamp as i64,
             None,
             body,
@@ -848,7 +856,14 @@ impl ReceiveHelper {
             expires_in,
             None,
             expires_at,
-        )?;
+        ) {
+            Ok(_) => {}
+            Err(StoreError::DuplicateMessage { .. }) => {
+                debug!(timestamp, "duplicate sync transcript, skipping");
+                return Ok(None);
+            }
+            Err(e) => return Err(e.into()),
+        }
 
         db.update_thread_on_message(thread.id, timestamp as i64, false)?;
 

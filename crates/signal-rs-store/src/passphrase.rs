@@ -2,46 +2,87 @@
 
 use std::io;
 
+use zeroize::Zeroizing;
+
 const ENV_VAR: &str = "SIGNAL_RS_DB_PASSPHRASE";
 
-/// Resolve a database passphrase from (in order):
-/// 1. CLI argument value
-/// 2. Environment variable `SIGNAL_RS_DB_PASSPHRASE`
-/// 3. Interactive terminal prompt
-pub fn resolve_passphrase(cli_value: Option<&str>) -> io::Result<String> {
-    if let Some(val) = cli_value {
-        return Ok(val.to_string());
-    }
+/// A database passphrase, wiped from memory when dropped.
+pub type Passphrase = Zeroizing<String>;
 
-    if let Ok(val) = std::env::var(ENV_VAR)
-        && !val.is_empty()
-    {
-        return Ok(val);
+/// The passphrase of an existing database, from (in order):
+/// 1. the CLI argument;
+/// 2. the environment variable `SIGNAL_RS_DB_PASSPHRASE`;
+/// 3. a terminal prompt.
+///
+/// An empty passphrase is refused: SQLCipher would treat it as "no
+/// encryption".
+pub fn resolve_passphrase(cli_value: Option<&str>) -> io::Result<Passphrase> {
+    if let Some(value) = given(cli_value) {
+        return non_empty(value);
     }
-
-    rpassword::prompt_password("Database passphrase: ")
+    non_empty(Zeroizing::new(rpassword::prompt_password(
+        "Database passphrase: ",
+    )?))
 }
 
-/// Prompt for a new passphrase with confirmation (for register/link).
-///
-/// Returns an error if the two entries do not match.
-pub fn prompt_new_passphrase() -> io::Result<String> {
-    let p1 = rpassword::prompt_password("New database passphrase: ")?;
-    let p2 = rpassword::prompt_password("Confirm database passphrase: ")?;
-
-    if p1 != p2 {
+/// The passphrase for a database about to be created or encrypted: the CLI
+/// argument or environment variable if given, otherwise asked for twice, so
+/// that a typo does not lock the data away.
+pub fn new_passphrase(cli_value: Option<&str>) -> io::Result<Passphrase> {
+    if let Some(value) = given(cli_value) {
+        return non_empty(value);
+    }
+    let first = Zeroizing::new(rpassword::prompt_password("New database passphrase: ")?);
+    let second = Zeroizing::new(rpassword::prompt_password("Confirm database passphrase: ")?);
+    if first != second {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "passphrases do not match",
         ));
     }
+    non_empty(first)
+}
 
-    if p1.is_empty() {
+/// The passphrase given on the command line or in the environment (an empty
+/// environment variable counts as unset; an empty argument does not).
+fn given(cli_value: Option<&str>) -> Option<Passphrase> {
+    if let Some(value) = cli_value {
+        return Some(Zeroizing::new(value.to_owned()));
+    }
+    std::env::var(ENV_VAR)
+        .ok()
+        .filter(|value| !value.is_empty())
+        .map(Zeroizing::new)
+}
+
+fn non_empty(passphrase: Passphrase) -> io::Result<Passphrase> {
+    if passphrase.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "passphrase must not be empty",
+            "the database passphrase must not be empty",
         ));
     }
+    Ok(passphrase)
+}
 
-    Ok(p1)
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_passphrase_is_refused() {
+        for resolve in [resolve_passphrase, new_passphrase] {
+            let err = resolve(Some("")).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        }
+    }
+
+    #[test]
+    fn a_given_passphrase_is_used_as_it_is() {
+        assert_eq!(
+            resolve_passphrase(Some(" pass ")).unwrap().as_str(),
+            " pass "
+        );
+        assert_eq!(new_passphrase(Some("pass")).unwrap().as_str(), "pass");
+    }
 }

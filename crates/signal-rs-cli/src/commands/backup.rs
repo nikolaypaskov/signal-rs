@@ -72,6 +72,10 @@ struct MessageBackup {
     id: i64,
     timestamp: i64,
     sender_id: Option<i64>,
+    /// Whether we sent it. Older backups leave it out and have no sender for
+    /// our messages instead.
+    #[serde(default)]
+    outgoing: bool,
     body: Option<String>,
     message_type: i64,
     attachments_json: Option<String>,
@@ -140,6 +144,7 @@ async fn execute_export(args: ExportArgs, global: &GlobalOpts) -> Result<()> {
                 id: m.id,
                 timestamp: m.timestamp,
                 sender_id: m.sender_id,
+                outgoing: m.outgoing,
                 body: m.body.clone(),
                 message_type: m.message_type as i64,
                 attachments_json: m.attachments_json.clone(),
@@ -172,8 +177,12 @@ async fn execute_export(args: ExportArgs, global: &GlobalOpts) -> Result<()> {
         .map_err(|e| color_eyre::eyre::eyre!("failed to serialize backup: {e}"))?;
 
     if let Some(ref output_path) = args.output {
-        std::fs::write(output_path, &json)
-            .map_err(|e| color_eyre::eyre::eyre!("failed to write backup file: {e}"))?;
+        // The export holds every message in plain text: owner-only.
+        signal_rs_store::files::write_private_file(
+            std::path::Path::new(output_path),
+            json.as_bytes(),
+        )
+        .map_err(|e| color_eyre::eyre::eyre!("failed to write backup file: {e}"))?;
         eprintln!(
             "Backup exported to {} ({} contacts, {} groups, {} threads).",
             output_path,
@@ -292,22 +301,14 @@ async fn execute_restore(args: RestoreArgs, global: &GlobalOpts) -> Result<()> {
         };
 
         for msg in &thread_backup.messages {
-            // Skip if message already exists (by timestamp + sender)
-            if let Some(sender_id) = msg.sender_id
-                && db
-                    .get_message_by_timestamp_and_sender(msg.timestamp, sender_id)
-                    .map_err(|e| color_eyre::eyre::eyre!("db error: {e}"))?
-                    .is_some()
-            {
-                continue;
-            }
-
             let msg_type =
                 signal_rs_store::models::message::MessageType::from_i64(msg.message_type);
+            // `None` stores the message as ours.
+            let sender_id = if msg.outgoing { None } else { msg.sender_id };
 
-            db.insert_message(
+            match db.insert_message(
                 thread.id,
-                msg.sender_id,
+                sender_id,
                 msg.timestamp,
                 None,
                 msg.body.as_deref(),
@@ -315,9 +316,12 @@ async fn execute_restore(args: RestoreArgs, global: &GlobalOpts) -> Result<()> {
                 msg.quote_id,
                 None,
                 msg.attachments_json.as_deref(),
-            )
-            .map_err(|e| color_eyre::eyre::eyre!("failed to insert message: {e}"))?;
-            messages_restored += 1;
+            ) {
+                Ok(_) => messages_restored += 1,
+                // Restored before: skip it.
+                Err(signal_rs_store::StoreError::DuplicateMessage { .. }) => {}
+                Err(e) => return Err(color_eyre::eyre::eyre!("failed to insert message: {e}")),
+            }
         }
     }
 

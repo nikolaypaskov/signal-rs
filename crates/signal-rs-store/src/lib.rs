@@ -7,6 +7,7 @@
 
 pub mod database;
 pub mod error;
+pub mod files;
 pub mod lock;
 pub mod migrations;
 pub mod models;
@@ -17,3 +18,5 @@ pub use database::Database;
 pub use error::StoreError;
 pub use lock::InstanceLock;
 pub use stores::identity_stores::IdentityStores;
+pub use stores::message_store::MessageCursor;
+pub use stores::recipient_store::RecipientIds;

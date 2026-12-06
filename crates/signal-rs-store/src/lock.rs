@@ -7,7 +7,7 @@
 //! therefore holds an [`InstanceLock`] for as long as it runs. Read-only
 //! commands do not take it.
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use crate::error::{Result, StoreError};
@@ -28,7 +28,7 @@ impl InstanceLock {
         let mut path = db_path.as_os_str().to_owned();
         path.push(".lock");
         let path = PathBuf::from(path);
-        let file = OpenOptions::new()
+        let file = crate::files::private_open_options()
             .read(true)
             .write(true)
             .create(true)

@@ -8,9 +8,59 @@ use crate::database::Database;
 use crate::error::{Result, StoreError};
 use crate::models::message::{CallLogEntry, Message, MessageType, Reaction, ReactionSummary};
 
+/// The FTS5 query for what a person typed: every word must appear, in any
+/// order, and the last one may be the start of a word ("hel" finds "hello").
+/// Each word is quoted, so punctuation and FTS5 syntax (`it's`, `e-mail`,
+/// `+359`, `AND`, `"`) are searched for as text. `None` if nothing in it can
+/// match: the index only holds letters and digits.
+fn fts_query(input: &str) -> Option<String> {
+    let words: Vec<_> = input
+        .split_whitespace()
+        .filter(|word| word.chars().any(char::is_alphanumeric))
+        .map(|word| format!("\"{}\"", word.replace('"', "\"\"")))
+        .collect();
+    // A `*` after the last phrase makes its last word a prefix.
+    (!words.is_empty()).then(|| format!("{}*", words.join(" ")))
+}
+
+/// A position in a thread, for loading the messages before it: see
+/// [`Database::get_messages_by_thread`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MessageCursor {
+    timestamp: i64,
+    id: i64,
+}
+
+impl MessageCursor {
+    /// Just before `message`: messages with the same timestamp and a lower
+    /// id still come before it.
+    pub fn before(message: &Message) -> Self {
+        Self::before_message(message.timestamp, message.id)
+    }
+
+    /// Just before the message with this timestamp and id.
+    pub fn before_message(timestamp: i64, id: i64) -> Self {
+        Self { timestamp, id }
+    }
+
+    /// Before every message sent at `timestamp` or later.
+    pub fn before_timestamp(timestamp: i64) -> Self {
+        Self {
+            timestamp,
+            id: i64::MIN,
+        }
+    }
+}
+
 /// Message store operations on the database.
 impl Database {
     /// Insert a new message and return its ID.
+    ///
+    /// `sender_id` is `None` for a message we sent: it is stored with our own
+    /// recipient as the sender and marked outgoing, so that reactions, edits
+    /// and deletes that name us as the author find it. Storing a second
+    /// message with the same thread, sender and timestamp fails with
+    /// [`StoreError::DuplicateMessage`].
     #[allow(clippy::too_many_arguments)]
     pub fn insert_message(
         &self,
@@ -40,6 +90,7 @@ impl Database {
     }
 
     /// Insert a new message with an optional expiration timestamp and return its ID.
+    /// See [`Database::insert_message`] for `sender_id`.
     #[allow(clippy::too_many_arguments)]
     pub fn insert_message_with_expiry(
         &self,
@@ -70,6 +121,7 @@ impl Database {
     }
 
     /// Insert a new message with all optional fields and return its ID.
+    /// See [`Database::insert_message`] for `sender_id`.
     #[allow(clippy::too_many_arguments)]
     pub fn insert_message_full(
         &self,
@@ -86,53 +138,97 @@ impl Database {
         mentions: Option<&str>,
     ) -> Result<i64> {
         debug!(thread_id, timestamp, ?expires_at, "inserting message");
-        self.conn().execute(
-            "INSERT INTO message (
-                thread_id, sender_id, timestamp, server_timestamp, body,
-                message_type, quote_id, expires_in, attachments_json, expires_at,
-                mentions
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-            rusqlite::params![
-                thread_id,
-                sender_id,
-                timestamp,
-                server_timestamp,
-                body,
-                message_type as i64,
-                quote_id,
-                expires_in,
-                attachments_json,
-                expires_at,
-                mentions,
-            ],
-        )?;
+        let self_id = self.self_recipient()?.map(|r| r.id);
+        // The countdown of a disappearing message starts when it is stored.
+        let expire_start = expires_at.map(|_| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as i64
+        });
+        let (sender_id, outgoing) = match sender_id {
+            None => (self_id, true),
+            Some(id) => (Some(id), Some(id) == self_id),
+        };
+        self.conn()
+            .execute(
+                "INSERT INTO message (
+                    thread_id, sender_id, outgoing, timestamp, server_timestamp, body,
+                    message_type, quote_id, expires_in, attachments_json, expires_at,
+                    mentions, expire_start
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                rusqlite::params![
+                    thread_id,
+                    sender_id,
+                    outgoing,
+                    timestamp,
+                    server_timestamp,
+                    body,
+                    message_type as i64,
+                    quote_id,
+                    expires_in,
+                    attachments_json,
+                    expires_at,
+                    mentions,
+                    expire_start,
+                ],
+            )
+            .map_err(|e| match e.sqlite_error() {
+                Some(err) if err.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE => {
+                    StoreError::DuplicateMessage {
+                        thread_id,
+                        timestamp,
+                    }
+                }
+                _ => e.into(),
+            })?;
         Ok(self.conn().last_insert_rowid())
     }
 
-    /// Get messages for a thread, ordered by timestamp ascending.
+    /// The name to show for the sender of `message`: "You" for a message we
+    /// sent, the contact's name, or "Unknown".
+    pub fn sender_display_name(&self, message: &Message) -> String {
+        if message.outgoing {
+            return "You".to_string();
+        }
+        message
+            .sender_id
+            .and_then(|id| self.get_recipient_by_id(id).ok().flatten())
+            .map(|r| r.display_name())
+            .unwrap_or_else(|| "Unknown".to_string())
+    }
+
+    /// Get messages for a thread, oldest first.
     ///
-    /// `limit` controls how many messages to return (most recent).
-    /// `before_timestamp` can be used for pagination.
+    /// Returns the newest `limit` messages, or with `before`, the newest
+    /// `limit` messages older than that position. Messages are ordered by
+    /// (timestamp, id), so paging does not skip messages that share a
+    /// timestamp.
     pub fn get_messages_by_thread(
         &self,
         thread_id: i64,
         limit: u32,
-        before_timestamp: Option<i64>,
+        before: Option<MessageCursor>,
     ) -> Result<Vec<Message>> {
-        debug!(thread_id, limit, "loading messages for thread");
+        debug!(thread_id, limit, ?before, "loading messages for thread");
 
-        let (sql, params): (&str, Vec<Box<dyn rusqlite::types::ToSql>>) = match before_timestamp {
-            Some(ts) => (
+        let (sql, params): (&str, Vec<Box<dyn rusqlite::types::ToSql>>) = match before {
+            Some(cursor) => (
                 "SELECT * FROM message
-                 WHERE thread_id = ?1 AND timestamp < ?2
-                 ORDER BY timestamp DESC
-                 LIMIT ?3",
-                vec![Box::new(thread_id), Box::new(ts), Box::new(limit as i64)],
+                 WHERE thread_id = ?1 AND (timestamp, _id) < (?2, ?3)
+                 ORDER BY timestamp DESC, _id DESC
+                 LIMIT ?4",
+                vec![
+                    Box::new(thread_id),
+                    Box::new(cursor.timestamp),
+                    Box::new(cursor.id),
+                    Box::new(limit as i64),
+                ],
             ),
             None => (
                 "SELECT * FROM message
                  WHERE thread_id = ?1
-                 ORDER BY timestamp DESC
+                 ORDER BY timestamp DESC, _id DESC
                  LIMIT ?2",
                 vec![Box::new(thread_id), Box::new(limit as i64)],
             ),
@@ -275,14 +371,26 @@ impl Database {
         }
     }
 
-    /// Mark a message as deleted by setting its type to Delete and clearing the body.
+    /// Mark a message as deleted for everyone: a placeholder of type
+    /// [`MessageType::Delete`] stays, and everything it said goes. That is
+    /// its text and edit history, its attachments, mentions and quote, and
+    /// the reactions to it.
     pub fn mark_message_deleted(&self, id: i64) -> Result<()> {
         debug!(id, "marking message as deleted");
-        self.conn().execute(
-            "UPDATE message SET message_type = ?1, body = NULL WHERE _id = ?2",
-            rusqlite::params![MessageType::Delete as i64, id],
-        )?;
-        Ok(())
+        self.write_transaction(|| {
+            self.conn().execute(
+                "UPDATE message SET
+                     message_type = ?1, body = NULL, original_body = NULL,
+                     attachments_json = NULL, mentions = NULL, quote_id = NULL
+                 WHERE _id = ?2",
+                rusqlite::params![MessageType::Delete as i64, id],
+            )?;
+            self.conn()
+                .execute("DELETE FROM reaction WHERE message_id = ?1", [id])?;
+            self.conn()
+                .execute("DELETE FROM attachment WHERE message_id = ?1", [id])?;
+            Ok(())
+        })
     }
 
     /// Get the total unread count across all threads.
@@ -310,21 +418,34 @@ impl Database {
         Ok(count)
     }
 
-    /// Search messages by body text using the FTS5 full-text index.
+    /// Search message bodies, best matches first, optionally in one thread.
     ///
-    /// The query supports FTS5 syntax (e.g. `"hello world"` for phrase,
-    /// `hello OR world` for disjunction). Simple words are matched as prefixes
-    /// when suffixed with `*`.
-    pub fn search_messages(&self, query: &str) -> Result<Vec<Message>> {
-        debug!(query, "searching messages");
+    /// The query is text, not FTS5 syntax: every word must appear and the
+    /// last may be the start of a word. Returns at most `limit` messages,
+    /// skipping the first `offset`.
+    pub fn search_messages(
+        &self,
+        query: &str,
+        thread_id: Option<i64>,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<Message>> {
+        debug!(query, ?thread_id, limit, offset, "searching messages");
+        let Some(fts_query) = fts_query(query) else {
+            return Ok(Vec::new());
+        };
         let mut stmt = self.conn().prepare(
             "SELECT m.* FROM message m
              JOIN message_fts ON message_fts.rowid = m._id
-             WHERE message_fts MATCH ?1
-             ORDER BY rank",
+             WHERE message_fts MATCH ?1 AND (?2 IS NULL OR m.thread_id = ?2)
+             ORDER BY rank, m._id
+             LIMIT ?3 OFFSET ?4",
         )?;
         let rows = stmt
-            .query_map([query], Message::from_row)?
+            .query_map(
+                rusqlite::params![fts_query, thread_id, limit, offset],
+                Message::from_row,
+            )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
     }
@@ -675,14 +796,18 @@ impl Database {
         timestamp_ms: i64,
     ) -> Result<i64> {
         debug!(message_id, sender_aci, emoji, "adding reaction");
-        self.conn().execute(
+        // RETURNING gives the row's id on both paths; last_insert_rowid()
+        // is not updated when the conflict clause updates instead.
+        let id = self.conn().query_row(
             "INSERT INTO reaction (message_id, sender_aci, emoji, timestamp_ms)
              VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(message_id, sender_aci)
-             DO UPDATE SET emoji = excluded.emoji, timestamp_ms = excluded.timestamp_ms",
+             DO UPDATE SET emoji = excluded.emoji, timestamp_ms = excluded.timestamp_ms
+             RETURNING _id",
             rusqlite::params![message_id, sender_aci, emoji, timestamp_ms],
+            |row| row.get(0),
         )?;
-        Ok(self.conn().last_insert_rowid())
+        Ok(id)
     }
 
     /// Remove a reaction from a message.
@@ -862,7 +987,7 @@ mod tests {
 
         // Pagination.
         let older = db
-            .get_messages_by_thread(thread.id, 10, Some(2000))
+            .get_messages_by_thread(thread.id, 10, Some(MessageCursor::before_timestamp(2000)))
             .unwrap();
         assert_eq!(older.len(), 1);
         assert_eq!(older[0].body.as_deref(), Some("hello"));
@@ -1060,10 +1185,10 @@ mod tests {
         )
         .unwrap();
 
-        let results = db.search_messages("world").unwrap();
+        let results = db.search_messages("world", None, 100, 0).unwrap();
         assert_eq!(results.len(), 2);
 
-        let results = db.search_messages("nonexistent").unwrap();
+        let results = db.search_messages("nonexistent", None, 100, 0).unwrap();
         assert!(results.is_empty());
     }
 
@@ -1730,14 +1855,14 @@ mod tests {
         )
         .unwrap();
 
-        let results = db.search_messages("world").unwrap();
+        let results = db.search_messages("world", None, 100, 0).unwrap();
         assert_eq!(results.len(), 2);
 
-        let results = db.search_messages("hello").unwrap();
+        let results = db.search_messages("hello", None, 100, 0).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].body.as_deref(), Some("hello world"));
 
-        let results = db.search_messages("nonexistent").unwrap();
+        let results = db.search_messages("nonexistent", None, 100, 0).unwrap();
         assert!(results.is_empty());
     }
 
@@ -1764,18 +1889,18 @@ mod tests {
             .unwrap();
 
         // Should find by original.
-        let results = db.search_messages("original").unwrap();
+        let results = db.search_messages("original", None, 100, 0).unwrap();
         assert_eq!(results.len(), 1);
 
         // Edit the message.
         db.update_message_body(mid, "edited content").unwrap();
 
         // Should no longer find by old body.
-        let results = db.search_messages("original").unwrap();
+        let results = db.search_messages("original", None, 100, 0).unwrap();
         assert!(results.is_empty());
 
         // Should find by new body.
-        let results = db.search_messages("edited").unwrap();
+        let results = db.search_messages("edited", None, 100, 0).unwrap();
         assert_eq!(results.len(), 1);
     }
 
@@ -1801,12 +1926,12 @@ mod tests {
             )
             .unwrap();
 
-        let results = db.search_messages("find").unwrap();
+        let results = db.search_messages("find", None, 100, 0).unwrap();
         assert_eq!(results.len(), 1);
 
         db.delete_message(mid).unwrap();
 
-        let results = db.search_messages("find").unwrap();
+        let results = db.search_messages("find", None, 100, 0).unwrap();
         assert!(results.is_empty());
     }
 }

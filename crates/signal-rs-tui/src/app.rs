@@ -16,6 +16,7 @@ use crate::state::app_state::{
     SearchResult,
 };
 use crate::ui;
+use signal_rs_store::MessageCursor;
 
 /// A message to be sent over the network via the manager background task.
 pub struct OutgoingMessage {
@@ -254,16 +255,8 @@ impl App {
         db: &signal_rs_store::Database,
         m: &signal_rs_store::models::message::Message,
     ) -> ChatMessage {
-        let sender = if m.sender_id.is_some() {
-            m.sender_id
-                .and_then(|sid| db.get_recipient_by_id(sid).ok().flatten())
-                .map(|r| r.display_name())
-                .unwrap_or_else(|| "Unknown".to_string())
-        } else {
-            "You".to_string()
-        };
-
-        let is_outgoing = m.sender_id.is_none();
+        let sender = db.sender_display_name(m);
+        let is_outgoing = m.outgoing;
 
         // Parse attachments JSON if present.
         let attachments = m
@@ -288,14 +281,7 @@ impl App {
         let (reply_preview, reply_sender) = match m.quote_id {
             Some(qid) => match db.get_message_by_id(qid).ok().flatten() {
                 Some(qm) => {
-                    let qsender = if qm.sender_id.is_some() {
-                        qm.sender_id
-                            .and_then(|sid| db.get_recipient_by_id(sid).ok().flatten())
-                            .map(|r| r.display_name())
-                            .unwrap_or_else(|| "Unknown".to_string())
-                    } else {
-                        "You".to_string()
-                    };
+                    let qsender = db.sender_display_name(&qm);
                     (qm.body, Some(qsender))
                 }
                 None => (None, None),
@@ -347,7 +333,7 @@ impl App {
 
         // Track pagination state.
         let fetched_count = messages.len();
-        self.state.oldest_loaded_timestamp = messages.first().map(|m| m.timestamp);
+        self.state.oldest_loaded = messages.first().map(MessageCursor::before);
         self.state.has_more_messages = fetched_count >= 100;
 
         let chat_messages: Vec<ChatMessage> = messages
@@ -385,11 +371,8 @@ impl App {
 
     /// Load older messages for the current thread (pagination).
     fn load_older_messages(&mut self) {
-        let (thread_id, oldest_ts) = match (
-            self.state.active_thread_id,
-            self.state.oldest_loaded_timestamp,
-        ) {
-            (Some(tid), Some(ts)) => (tid, ts),
+        let (thread_id, oldest) = match (self.state.active_thread_id, self.state.oldest_loaded) {
+            (Some(tid), Some(cursor)) => (tid, cursor),
             _ => return,
         };
 
@@ -398,7 +381,7 @@ impl App {
             None => return,
         };
 
-        let older = match db.get_messages_by_thread(thread_id, 100, Some(oldest_ts)) {
+        let older = match db.get_messages_by_thread(thread_id, 100, Some(oldest)) {
             Ok(msgs) => msgs,
             Err(e) => {
                 tracing::error!(%e, thread_id, "failed to load older messages");
@@ -412,7 +395,7 @@ impl App {
         }
 
         let fetched_count = older.len();
-        self.state.oldest_loaded_timestamp = older.first().map(|m| m.timestamp);
+        self.state.oldest_loaded = older.first().map(MessageCursor::before);
         self.state.has_more_messages = fetched_count >= 100;
 
         let older_chat_messages: Vec<ChatMessage> = older
@@ -1201,9 +1184,9 @@ impl App {
             if let Some(db) = &self.database
                 && query.len() >= 2
             {
-                match db.search_messages(&query) {
+                match db.search_messages(&query, None, 20, 0) {
                     Ok(messages) => {
-                        for msg in messages.iter().take(20) {
+                        for msg in &messages {
                             // Find the conversation name for this thread.
                             let conv_name = self
                                 .state
@@ -1213,14 +1196,7 @@ impl App {
                                 .map(|c| c.name.clone())
                                 .unwrap_or_else(|| format!("Thread #{}", msg.thread_id));
 
-                            let sender = if msg.sender_id.is_some() {
-                                msg.sender_id
-                                    .and_then(|sid| db.get_recipient_by_id(sid).ok().flatten())
-                                    .map(|r| r.display_name())
-                                    .unwrap_or_else(|| "Unknown".to_string())
-                            } else {
-                                "You".to_string()
-                            };
+                            let sender = db.sender_display_name(msg);
 
                             let sender = signal_rs_manager::text::sanitize_line(&sender);
                             let body = signal_rs_manager::text::sanitize_line(

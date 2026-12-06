@@ -38,11 +38,17 @@ pub async fn execute(args: RegisterArgs) -> Result<()> {
         .map(|d| d.data_dir().to_path_buf())
         .unwrap_or_else(|| PathBuf::from(".signal-rs"));
 
-    std::fs::create_dir_all(&data_dir)?;
+    signal_rs_store::files::create_private_dir(&data_dir)?;
     let db_path = data_dir.join(format!("{}.db", number.replace('+', "")));
 
-    let pp = passphrase::prompt_new_passphrase()
-        .map_err(|e| color_eyre::eyre::eyre!("passphrase prompt failed: {e}"))?;
+    // Registering again opens the existing database; a new one is asked for
+    // twice, so that a typo does not lock it.
+    let pp = if db_path.exists() {
+        passphrase::resolve_passphrase(None)
+    } else {
+        passphrase::new_passphrase(None)
+    }
+    .map_err(|e| color_eyre::eyre::eyre!("passphrase prompt failed: {e}"))?;
 
     let store = Database::open_exclusive(&db_path, &pp)
         .map_err(|e| color_eyre::eyre::eyre!("failed to open database: {e}"))?;

@@ -13,6 +13,14 @@ pub struct HistoryArgs {
     #[arg(long, help = "Show messages before this timestamp (for pagination)")]
     pub before: Option<i64>,
 
+    #[arg(
+        long,
+        requires = "before",
+        help = "With --before: the id of the oldest message shown so far, so that \
+                messages sharing its timestamp are not skipped"
+    )]
+    pub before_id: Option<i64>,
+
     #[arg(long, help = "Output as JSON")]
     pub json: bool,
 }
@@ -28,7 +36,14 @@ pub async fn execute(args: HistoryArgs, global: &GlobalOpts) -> Result<()> {
     let thread_id = resolve_thread(&db, &args.conversation)?;
 
     let messages = db
-        .get_messages_by_thread(thread_id, args.limit, args.before)
+        .get_messages_by_thread(
+            thread_id,
+            args.limit,
+            args.before.map(|ts| match args.before_id {
+                Some(id) => signal_rs_store::MessageCursor::before_message(ts, id),
+                None => signal_rs_store::MessageCursor::before_timestamp(ts),
+            }),
+        )
         .map_err(|e| color_eyre::eyre::eyre!("failed to load messages: {e}"))?;
 
     if messages.is_empty() {
@@ -52,11 +67,7 @@ pub async fn execute(args: HistoryArgs, global: &GlobalOpts) -> Result<()> {
     );
 
     for msg in &messages {
-        let sender_name = msg
-            .sender_id
-            .and_then(|sid| db.get_recipient_by_id(sid).ok().flatten())
-            .map(|r| r.display_name())
-            .unwrap_or_else(|| "You".to_string());
+        let sender_name = db.sender_display_name(msg);
 
         let ts = format_timestamp_millis(msg.timestamp);
         let body = msg.body.as_deref().unwrap_or("[no text]");

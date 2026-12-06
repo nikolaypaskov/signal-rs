@@ -28,11 +28,16 @@ pub async fn execute(args: LinkArgs, global: &super::GlobalOpts) -> Result<()> {
         .map(|d| d.data_dir().to_path_buf())
         .unwrap_or_else(|| PathBuf::from(".signal-rs"));
 
-    std::fs::create_dir_all(&data_dir)?;
+    signal_rs_store::files::create_private_dir(&data_dir)?;
     let db_path = data_dir.join("linked-device.db");
 
-    let pp = passphrase::resolve_passphrase(global.db_passphrase.as_deref())
-        .map_err(|e| color_eyre::eyre::eyre!("passphrase prompt failed: {e}"))?;
+    // A new database: ask twice, so that a typo does not lock it.
+    let pp = if db_path.exists() {
+        passphrase::resolve_passphrase(global.db_passphrase.as_deref())
+    } else {
+        passphrase::new_passphrase(global.db_passphrase.as_deref())
+    }
+    .map_err(|e| color_eyre::eyre::eyre!("passphrase prompt failed: {e}"))?;
 
     let store = Database::open_exclusive(&db_path, &pp)
         .map_err(|e| color_eyre::eyre::eyre!("failed to open database: {e}"))?;

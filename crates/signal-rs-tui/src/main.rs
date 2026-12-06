@@ -41,10 +41,10 @@ async fn main() -> Result<()> {
 
     // Create log directory if it doesn't exist.
     if let Some(parent) = log_path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        let _ = signal_rs_store::files::create_private_dir(parent);
     }
 
-    let log_file = std::fs::OpenOptions::new()
+    let log_file = signal_rs_store::files::private_open_options()
         .create(true)
         .append(true)
         .open(&log_path);
@@ -95,7 +95,8 @@ async fn main() -> Result<()> {
         let path = db_path.as_ref().unwrap();
         let pp = if !signal_rs_store::Database::is_encrypted(path)? {
             eprintln!("Unencrypted database detected. Encrypting...");
-            let p = signal_rs_store::passphrase::resolve_passphrase(cli.db_passphrase.as_deref())
+            // Asked twice: a typo here would lock the data away.
+            let p = signal_rs_store::passphrase::new_passphrase(cli.db_passphrase.as_deref())
                 .map_err(|e| color_eyre::eyre::eyre!("passphrase prompt failed: {e}"))?;
             signal_rs_store::Database::encrypt_existing(path, &p)
                 .map_err(|e| color_eyre::eyre::eyre!("failed to encrypt database: {e}"))?;
@@ -160,7 +161,7 @@ fn spawn_background_receiver(
     event_tx: tokio::sync::mpsc::UnboundedSender<event::AppEvent>,
     send_rx: tokio::sync::mpsc::UnboundedReceiver<app::OutgoingMessage>,
     db_path: PathBuf,
-    passphrase: String,
+    passphrase: signal_rs_store::passphrase::Passphrase,
 ) {
     std::thread::Builder::new()
         .name("ws-receiver".into())
@@ -184,7 +185,7 @@ async fn receiver_loop(
     event_tx: tokio::sync::mpsc::UnboundedSender<event::AppEvent>,
     mut send_rx: tokio::sync::mpsc::UnboundedReceiver<app::OutgoingMessage>,
     db_path: PathBuf,
-    passphrase: String,
+    passphrase: signal_rs_store::passphrase::Passphrase,
 ) {
     use signal_rs_manager::context::Context;
     use signal_rs_manager::manager::{ManagerImpl, SignalManager};

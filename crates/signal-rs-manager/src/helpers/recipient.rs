@@ -1,18 +1,19 @@
-//! Recipient helper -- contact discovery and recipient resolution.
+//! Recipient helper -- recipient resolution.
 //!
 //! Responsible for:
 //! - Resolving RecipientIdentifier to protocol addresses (ACI + device list)
-//! - Looking up users via CDSI (Contact Discovery Service)
 //! - Caching recipient information
 //! - Managing the local recipient database
+//!
+//! Contact discovery (CDSI) needs an attested connection and returns with
+//! task 6.5.
 
 use uuid::Uuid;
 
-use tracing::{debug, info, warn};
+use tracing::debug;
 
 use signal_rs_protocol::ServiceId;
 use signal_rs_protocol::stores::SessionStore;
-use signal_rs_service::api::cds::CdsApi;
 use signal_rs_store::Database;
 
 use crate::error::{ManagerError, Result};
@@ -66,8 +67,8 @@ impl RecipientHelper {
 
     /// Resolve a recipient identifier to an ACI UUID.
     ///
-    /// For phone numbers, this first checks the local store, then falls back
-    /// to a CDSI (Contact Discovery Service) lookup if available.
+    /// Phone numbers are resolved from the local store only, until contact
+    /// discovery (CDSI) returns.
     pub async fn resolve_to_uuid(
         &self,
         db: &Database,
@@ -95,10 +96,10 @@ impl RecipientHelper {
                 }
                 // Not in local store — create a local entry for future use
                 let _r = db.get_or_create_recipient_by_number(number)?;
-                debug!(%number, "phone number not in local store, CDSI lookup needed");
+                debug!(%number, "phone number not in local store");
                 Err(ManagerError::Other(format!(
-                    "phone number {number} not found in local store. \
-                     Use discover_contacts() to perform a CDSI lookup first."
+                    "phone number {number} is not a known contact; \
+                     looking numbers up (CDSI) is not supported yet"
                 )))
             }
             RecipientIdentifier::Username(username) => {
@@ -115,48 +116,6 @@ impl RecipientHelper {
                 )))
             }
         }
-    }
-
-    /// Resolve a phone number to an ACI UUID, performing a CDSI lookup if needed.
-    ///
-    /// This method first checks the local store. If the number is not found,
-    /// it calls CDSI to discover the ACI, updates the local store, and returns
-    /// the resolved UUID.
-    pub async fn resolve_phone_number_via_cdsi(
-        &self,
-        db: &Database,
-        cds_api: &CdsApi<'_>,
-        phone_number: &str,
-    ) -> Result<Uuid> {
-        let normalized = normalize_phone_number(phone_number);
-
-        // Check local store first
-        if let Some(r) = db.get_recipient_by_number(&normalized)?
-            && let Some(ref aci) = r.aci
-            && let Ok(uuid) = Uuid::parse_str(aci)
-        {
-            debug!(%normalized, %uuid, "resolved phone number from local store");
-            return Ok(uuid);
-        }
-
-        // Not found locally — perform CDSI lookup
-        info!(%normalized, "performing CDSI lookup for phone number");
-        self.discover_contacts(db, cds_api, std::slice::from_ref(&normalized))
-            .await?;
-
-        // Check the store again after CDSI discovery
-        if let Some(r) = db.get_recipient_by_number(&normalized)?
-            && let Some(ref aci) = r.aci
-            && let Ok(uuid) = Uuid::parse_str(aci)
-        {
-            info!(%normalized, %uuid, "resolved phone number via CDSI");
-            return Ok(uuid);
-        }
-
-        Err(ManagerError::Other(format!(
-            "phone number {normalized} could not be resolved via CDSI — \
-             the number may not be registered on Signal"
-        )))
     }
 
     /// Get the device IDs for a recipient.
@@ -181,48 +140,6 @@ impl RecipientHelper {
 
         debug!(%uuid, device_count = device_ids.len(), "resolved device IDs");
         Ok(device_ids)
-    }
-
-    /// Look up phone numbers via CDSI and update the local store.
-    ///
-    /// Performs a CDSI WebSocket lookup, then stores discovered ACI/PNI
-    /// mappings in the local recipient database. If CDSI is unreachable,
-    /// the numbers are still stored locally for future resolution.
-    pub async fn discover_contacts(
-        &self,
-        db: &Database,
-        cds_api: &CdsApi<'_>,
-        numbers: &[String],
-    ) -> Result<()> {
-        debug!(count = numbers.len(), "discovering contacts via CDSI");
-
-        match cds_api.lookup(numbers, None).await {
-            Ok((results, _token)) => {
-                for result in results {
-                    if let Some(aci) = result.aci {
-                        // Create or update the recipient in the store
-                        let r = db.get_or_create_recipient_by_number(&result.e164)?;
-                        let mut r = r;
-                        r.aci = Some(aci.to_string());
-                        if let Some(pni) = result.pni {
-                            r.pni = Some(pni.to_string());
-                        }
-                        db.update_recipient(&r)?;
-                        info!(e164 = %result.e164, %aci, "discovered contact");
-                    }
-                }
-                Ok(())
-            }
-            Err(e) => {
-                warn!(error = %e, "CDSI lookup failed");
-                // Store the numbers locally so they can be resolved in a future attempt.
-                for number in numbers {
-                    let _r = db.get_or_create_recipient_by_number(number)?;
-                    debug!(%number, "created local recipient entry (CDSI lookup failed)");
-                }
-                Ok(())
-            }
-        }
     }
 }
 

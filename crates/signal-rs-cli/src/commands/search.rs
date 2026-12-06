@@ -14,7 +14,14 @@ pub struct SearchArgs {
     pub conversation: Option<String>,
 
     #[arg(long, default_value = "50", help = "Maximum number of results")]
-    pub limit: usize,
+    pub limit: u32,
+
+    #[arg(
+        long,
+        default_value = "0",
+        help = "Skip this many results (for paging)"
+    )]
+    pub offset: u32,
 }
 
 pub async fn execute(args: SearchArgs, global: &GlobalOpts) -> Result<()> {
@@ -24,38 +31,34 @@ pub async fn execute(args: SearchArgs, global: &GlobalOpts) -> Result<()> {
         global.db_passphrase.as_deref(),
     )?;
 
-    let mut results = db
-        .search_messages(&args.query)
-        .map_err(|e| color_eyre::eyre::eyre!("search failed: {e}"))?;
-
-    // Optionally filter by conversation / thread
-    if let Some(ref conversation) = args.conversation {
-        // Try to interpret as thread ID first
-        if let Ok(thread_id) = conversation.parse::<i64>() {
-            results.retain(|m| m.thread_id == thread_id);
-        } else {
-            // Try to find the recipient by phone number or ACI
-            let recipient = if conversation.starts_with('+') {
-                db.get_recipient_by_number(conversation).ok().flatten()
-            } else {
-                db.get_recipient_by_aci(conversation).ok().flatten()
-            };
-
-            if let Some(r) = recipient {
-                // Find all threads for this recipient and filter
-                if let Ok(thread) = db.get_or_create_thread_for_recipient(r.id) {
-                    results.retain(|m| m.thread_id == thread.id);
-                }
-            } else {
+    // Optionally search one conversation: a thread id, a phone number or an ACI.
+    let thread_id = match args.conversation.as_deref() {
+        None => None,
+        Some(conversation) => {
+            let thread_id = conversation.parse::<i64>().ok().or_else(|| {
+                let recipient = if conversation.starts_with('+') {
+                    db.get_recipient_by_number(conversation).ok().flatten()
+                } else {
+                    db.get_recipient_by_aci(conversation).ok().flatten()
+                };
+                recipient.and_then(|r| {
+                    db.get_or_create_thread_for_recipient(r.id)
+                        .ok()
+                        .map(|t| t.id)
+                })
+            });
+            if thread_id.is_none() {
                 eprintln!(
                     "Warning: could not find conversation for '{conversation}', showing all results."
                 );
             }
+            thread_id
         }
-    }
+    };
 
-    // Limit results
-    results.truncate(args.limit);
+    let results = db
+        .search_messages(&args.query, thread_id, args.limit, args.offset)
+        .map_err(|e| color_eyre::eyre::eyre!("search failed: {e}"))?;
 
     if results.is_empty() {
         eprintln!("No messages found matching '{}'.", args.query);
@@ -65,11 +68,7 @@ pub async fn execute(args: SearchArgs, global: &GlobalOpts) -> Result<()> {
     println!("Found {} result(s) for '{}':\n", results.len(), args.query);
 
     for msg in &results {
-        let sender_name = msg
-            .sender_id
-            .and_then(|sid| db.get_recipient_by_id(sid).ok().flatten())
-            .map(|r| r.display_name())
-            .unwrap_or_else(|| "You".to_string());
+        let sender_name = db.sender_display_name(msg);
 
         let ts = format_timestamp_millis(msg.timestamp);
         let body = msg.body.as_deref().unwrap_or("");

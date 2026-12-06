@@ -5,7 +5,7 @@
 //! tables at once, matching signal-cli's AccountDatabase schema version 28.
 
 /// The current schema version.
-pub const CURRENT_VERSION: u32 = 4;
+pub const CURRENT_VERSION: u32 = 6;
 
 /// All migrations, ordered by version number.
 ///
@@ -316,4 +316,200 @@ WHERE key IN ('registration_id', 'pni_registration_id')
   AND value NOT GLOB '*[^0-9]*';
 "#,
     ),
+    (
+        5,
+        r#"
+-- =========================================================================
+-- signal-rs-store schema v5
+-- Outgoing messages name us as their sender; contacts with history cannot
+-- be deleted; one thread per contact or group; deduplicated messages;
+-- an attachment table.
+-- Runs with foreign keys off (see Database::apply_migrations), so every
+-- deletion below also cleans up what referred to the deleted rows.
+-- =========================================================================
+
+-- Our own recipient, so that our messages can name us as their sender.
+INSERT INTO recipient (aci)
+SELECT value FROM key_value
+WHERE key = 'aci_uuid' AND typeof(value) = 'text'
+  AND NOT EXISTS (SELECT 1 FROM recipient WHERE aci = key_value.value);
+
+-- One thread per contact and per group: merge duplicates into the oldest.
+CREATE TEMP TABLE thread_merge AS
+SELECT t._id AS id,
+       CASE
+           WHEN t.recipient_id IS NOT NULL
+               THEN (SELECT min(c._id) FROM thread c WHERE c.recipient_id = t.recipient_id)
+           WHEN t.group_id IS NOT NULL
+               THEN (SELECT min(c._id) FROM thread c WHERE c.group_id = t.group_id)
+           ELSE t._id
+       END AS keep
+FROM thread t;
+
+UPDATE thread SET
+    unread_count = (SELECT sum(o.unread_count) FROM thread o
+                    JOIN thread_merge m ON m.id = o._id WHERE m.keep = thread._id),
+    last_message_timestamp = (SELECT max(o.last_message_timestamp) FROM thread o
+                              JOIN thread_merge m ON m.id = o._id WHERE m.keep = thread._id)
+WHERE _id IN (SELECT keep FROM thread_merge WHERE keep != id);
+
+UPDATE message SET thread_id = (SELECT keep FROM thread_merge WHERE id = message.thread_id)
+WHERE thread_id IN (SELECT id FROM thread_merge WHERE keep != id);
+
+DELETE FROM thread WHERE _id IN (SELECT id FROM thread_merge WHERE keep != id);
+DROP TABLE thread_merge;
+
+-- Messages whose thread is gone cannot be reached, and the new foreign key
+-- would reject them.
+DELETE FROM message WHERE thread_id NOT IN (SELECT _id FROM thread);
+
+-- Thread: one per contact and per group (UNIQUE also indexes both), and a
+-- contact with a thread cannot be deleted.
+CREATE TABLE thread_new (
+    _id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recipient_id INTEGER UNIQUE REFERENCES recipient (_id) ON DELETE RESTRICT,
+    group_id INTEGER UNIQUE REFERENCES group_v2 (_id) ON DELETE SET NULL,
+    last_message_timestamp INTEGER,
+    unread_count INTEGER NOT NULL DEFAULT 0,
+    pinned INTEGER NOT NULL DEFAULT 0,
+    archived INTEGER NOT NULL DEFAULT 0,
+    draft TEXT
+) STRICT;
+
+-- A reference to a row that no longer exists becomes NULL (this and the
+-- message copy below), rather than failing the foreign key check.
+INSERT INTO thread_new (_id, recipient_id, group_id, last_message_timestamp, unread_count,
+                        pinned, archived, draft)
+SELECT _id,
+       CASE WHEN recipient_id IN (SELECT _id FROM recipient) THEN recipient_id END,
+       CASE WHEN group_id IN (SELECT _id FROM group_v2) THEN group_id END,
+       last_message_timestamp, unread_count, pinned, archived, draft
+FROM thread;
+
+DROP TABLE thread;
+ALTER TABLE thread_new RENAME TO thread;
+CREATE INDEX idx_thread_last_message ON thread (last_message_timestamp DESC);
+
+-- Message: an explicit outgoing flag, our own recipient as the sender of our
+-- messages, a foreign key on the thread, and a contact with messages cannot
+-- be deleted.
+CREATE TABLE message_new (
+    _id INTEGER PRIMARY KEY AUTOINCREMENT,
+    thread_id INTEGER NOT NULL REFERENCES thread (_id) ON DELETE CASCADE,
+    sender_id INTEGER REFERENCES recipient (_id) ON DELETE RESTRICT,
+    outgoing INTEGER NOT NULL DEFAULT 0,
+    timestamp INTEGER NOT NULL,
+    server_timestamp INTEGER,
+    body TEXT,
+    message_type INTEGER NOT NULL DEFAULT 0,
+    quote_id INTEGER,
+    expires_in INTEGER,
+    expire_start INTEGER,
+    read INTEGER NOT NULL DEFAULT 0,
+    attachments_json TEXT,
+    expires_at INTEGER,
+    mentions TEXT,
+    original_body TEXT
+) STRICT;
+
+INSERT INTO message_new (_id, thread_id, sender_id, outgoing, timestamp, server_timestamp, body,
+                         message_type, quote_id, expires_in, expire_start, read,
+                         attachments_json, expires_at, mentions, original_body)
+SELECT _id, thread_id,
+       CASE
+           WHEN sender_id IS NULL THEN (SELECT r._id FROM recipient r
+                                        JOIN key_value k ON k.key = 'aci_uuid' AND r.aci = k.value)
+           WHEN sender_id IN (SELECT _id FROM recipient) THEN sender_id
+       END,
+       sender_id IS NULL OR sender_id = (SELECT r._id FROM recipient r
+                                          JOIN key_value k ON k.key = 'aci_uuid' AND r.aci = k.value),
+       timestamp, server_timestamp, body, message_type, quote_id, expires_in, expire_start,
+       read, attachments_json, expires_at, mentions, original_body
+FROM message;
+
+-- The same message (thread, sender, timestamp) stored more than once: keep the
+-- first copy, with the reactions of all copies (a sender's reaction already on
+-- the first copy wins). This runs after our own messages got our recipient as
+-- their sender, so a copy stored without a sender and one stored with ours
+-- count as the same message.
+CREATE TEMP TABLE message_merge AS
+SELECT m._id AS id,
+       (SELECT min(d._id) FROM message_new d
+        WHERE d.thread_id = m.thread_id AND d.timestamp = m.timestamp
+          AND d.sender_id IS m.sender_id) AS keep
+FROM message_new m;
+
+UPDATE OR IGNORE reaction
+SET message_id = (SELECT keep FROM message_merge WHERE id = reaction.message_id)
+WHERE message_id IN (SELECT id FROM message_merge WHERE keep != id);
+
+DELETE FROM message_new WHERE _id IN (SELECT id FROM message_merge WHERE keep != id);
+DROP TABLE message_merge;
+
+DELETE FROM reaction WHERE message_id NOT IN (SELECT _id FROM message_new);
+
+DROP TABLE message;
+ALTER TABLE message_new RENAME TO message;
+
+CREATE INDEX idx_message_thread_timestamp ON message (thread_id, timestamp);
+CREATE INDEX idx_message_expires_at ON message (expires_at) WHERE expires_at IS NOT NULL;
+-- Each incoming message is looked up by (timestamp, sender) to find duplicates
+-- and the targets of reactions, edits and deletes.
+CREATE INDEX idx_message_timestamp_sender ON message (timestamp, sender_id);
+CREATE UNIQUE INDEX idx_message_unique ON message (thread_id, sender_id, timestamp);
+
+-- Dropping the old table dropped its full-text triggers. Rebuild the index,
+-- which still lists the messages deleted above, and recreate the triggers.
+INSERT INTO message_fts(message_fts) VALUES ('rebuild');
+
+CREATE TRIGGER message_fts_insert AFTER INSERT ON message BEGIN
+    INSERT INTO message_fts(rowid, body) VALUES (new._id, new.body);
+END;
+
+CREATE TRIGGER message_fts_delete AFTER DELETE ON message BEGIN
+    INSERT INTO message_fts(message_fts, rowid, body) VALUES('delete', old._id, old.body);
+END;
+
+CREATE TRIGGER message_fts_update AFTER UPDATE OF body ON message BEGIN
+    INSERT INTO message_fts(message_fts, rowid, body) VALUES('delete', old._id, old.body);
+    INSERT INTO message_fts(rowid, body) VALUES (new._id, new.body);
+END;
+
+-- Attachments: what downloading and re-sending one needs (task 6.2 fills it;
+-- attachments_json keeps the file names until then).
+CREATE TABLE attachment (
+    _id INTEGER PRIMARY KEY AUTOINCREMENT,
+    message_id INTEGER NOT NULL REFERENCES message (_id) ON DELETE CASCADE,
+    cdn_number INTEGER,
+    cdn_key TEXT,
+    key BLOB,
+    digest BLOB,
+    size INTEGER,
+    content_type TEXT,
+    file_name TEXT,
+    local_path TEXT
+) STRICT;
+
+CREATE INDEX idx_attachment_message ON attachment (message_id);
+"#,
+    ),
+    (
+        6,
+        r#"
+-- =========================================================================
+-- signal-rs-store schema v6
+-- Deleted text leaves the full-text index at once.
+-- =========================================================================
+
+-- Without this, FTS5 records a deletion as a marker and keeps the deleted
+-- words in the index until its segments are merged.
+INSERT INTO message_fts(message_fts, rank) VALUES ('secure-delete', 1);
+
+-- Drop the words of messages deleted before now.
+INSERT INTO message_fts(message_fts) VALUES ('rebuild');
+"#,
+    ),
 ];
+
+#[cfg(test)]
+mod upgrade_tests;

@@ -43,6 +43,7 @@ tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
 # Storage
 rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl", "blob"] }
 libc = "0.2"
+zeroize = "1"
 
 # CLI
 clap = { version = "4.5", features = ["derive", "env", "wrap_help"] }
@@ -95,7 +96,6 @@ aes-gcm = "0.10"
 argon2 = "0.5"
 urlencoding = "2"
 hostname = "0.4"
-snow = "0.9"
 # signal-rs-service installs aws-lc-rs as the crypto provider (net/tls.rs).
 rustls = { version = "0.23", features = ["aws_lc_rs"] }
 rustls-native-certs = "0.8"

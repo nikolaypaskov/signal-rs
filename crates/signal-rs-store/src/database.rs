@@ -54,6 +54,17 @@ impl Database {
         lock: Option<crate::InstanceLock>,
     ) -> Result<Self> {
         debug!(?path, "opening encrypted database");
+        if passphrase.is_empty() {
+            return Err(StoreError::EmptyPassphrase);
+        }
+        // SQLite gives the WAL and shared-memory files the database file's
+        // mode, so making it owner-only covers all three (existing ones too).
+        crate::files::create_private_file(path)?;
+        for suffix in ["-wal", "-shm"] {
+            let mut sidecar = path.as_os_str().to_owned();
+            sidecar.push(suffix);
+            crate::files::restrict(Path::new(&sidecar))?;
+        }
         let conn = Connection::open(path)?;
         Self::apply_key(&conn, passphrase)?;
         let db = Self {
@@ -82,6 +93,25 @@ impl Database {
         Ok(db)
     }
 
+    /// An in-memory database with only the migrations up to `version`
+    /// applied, to test upgrading from it.
+    #[cfg(test)]
+    pub(crate) fn in_memory_at_version(version: u32) -> Result<Self> {
+        let conn = Connection::open_in_memory()?;
+        Self::apply_key(&conn, "test")?;
+        let db = Self {
+            conn,
+            _instance_lock: None,
+        };
+        db.configure_pragmas()?;
+        let count = MIGRATIONS
+            .iter()
+            .take_while(|&&(v, _)| v <= version)
+            .count();
+        db.apply_migrations(&MIGRATIONS[..count])?;
+        Ok(db)
+    }
+
     /// Check whether a database file is unencrypted (plaintext SQLite).
     ///
     /// A standard SQLite file starts with the 16-byte header `"SQLite format 3\0"`.
@@ -103,35 +133,55 @@ impl Database {
 
     /// Encrypt an existing plaintext database file in place.
     ///
-    /// Uses SQLCipher's `sqlcipher_export()` to copy data from the plaintext
-    /// database into a new encrypted database, then replaces the original.
+    /// Uses SQLCipher's `sqlcipher_export()` to copy the plaintext database
+    /// into a new encrypted file next to it, checks that the copy opens with
+    /// `passphrase`, then replaces the original. A copy left by an
+    /// interrupted attempt is discarded first; on failure the original is
+    /// untouched.
     pub fn encrypt_existing(path: &Path, passphrase: &str) -> Result<()> {
+        if passphrase.is_empty() {
+            return Err(StoreError::EmptyPassphrase);
+        }
         let encrypted_path = path.with_extension("db.encrypting");
+        let target = encrypted_path.to_str().ok_or_else(|| {
+            StoreError::InvalidData(format!(
+                "database path is not valid UTF-8: {}",
+                encrypted_path.display()
+            ))
+        })?;
+        remove_if_exists(&encrypted_path)?;
 
-        // Open the plaintext database (no key).
-        let plain_conn = Connection::open(path)?;
+        let result = (|| -> Result<()> {
+            crate::files::create_private_file(&encrypted_path)?;
+            let plain_conn = Connection::open(path)?;
+            // Bound, not spliced into the SQL: the path and the passphrase
+            // may contain quotes.
+            plain_conn.execute(
+                "ATTACH DATABASE ?1 AS encrypted KEY ?2",
+                rusqlite::params![target, passphrase],
+            )?;
+            plain_conn.execute_batch("SELECT sqlcipher_export('encrypted');")?;
+            plain_conn.execute_batch("DETACH DATABASE encrypted;")?;
+            // Closing checkpoints the plaintext WAL into the old file.
+            drop(plain_conn);
 
-        // Attach the new encrypted database.
-        plain_conn.execute_batch(&format!(
-            "ATTACH DATABASE '{}' AS encrypted KEY '{}';",
-            encrypted_path.display(),
-            passphrase.replace('\'', "''"),
-        ))?;
+            let check = Connection::open(&encrypted_path)?;
+            Self::apply_key(&check, passphrase)?;
+            drop(check);
+            Ok(())
+        })();
+        if let Err(e) = result {
+            let _ = fs::remove_file(&encrypted_path);
+            return Err(e);
+        }
 
-        // Export all data to the encrypted database.
-        plain_conn.execute_batch("SELECT sqlcipher_export('encrypted');")?;
-        plain_conn.execute_batch("DETACH DATABASE encrypted;")?;
-        drop(plain_conn);
-
-        // Replace the original file with the encrypted version.
+        // A plaintext WAL left beside the new file would be read as its own.
+        for suffix in ["-wal", "-shm"] {
+            let mut sidecar = path.as_os_str().to_owned();
+            sidecar.push(suffix);
+            remove_if_exists(Path::new(&sidecar))?;
+        }
         fs::rename(&encrypted_path, path)?;
-
-        // Clean up WAL/SHM files from the old plaintext database.
-        let wal = path.with_extension("db-wal");
-        let shm = path.with_extension("db-shm");
-        let _ = fs::remove_file(wal);
-        let _ = fs::remove_file(shm);
-
         Ok(())
     }
 
@@ -168,6 +218,25 @@ impl Database {
             });
         }
 
+        // Rebuilding a table means dropping it, which with foreign keys on
+        // would run the ON DELETE actions of the tables that refer to it (and
+        // delete every reaction with the messages). `PRAGMA foreign_keys` has
+        // no effect inside a transaction, so it is switched off around the
+        // migrations, each migration is checked with foreign_key_check before
+        // it commits, and it is switched back on whatever happens.
+        self.conn.pragma_update(None, "foreign_keys", false)?;
+        let result = self.apply_pending_migrations(migrations, current);
+        let restored = self.conn.pragma_update(None, "foreign_keys", true);
+        result?;
+        restored?;
+
+        if current < supported {
+            info!(version = supported, "database migration complete");
+        }
+        Ok(())
+    }
+
+    fn apply_pending_migrations(&self, migrations: &[(u32, &str)], current: u32) -> Result<()> {
         for &(version, sql) in migrations {
             if version <= current {
                 continue;
@@ -182,13 +251,19 @@ impl Database {
             tx.execute_batch(sql).map_err(|e| {
                 StoreError::Migration(format!("failed to apply migration v{version}: {e}"))
             })?;
+            let violations: i64 =
+                tx.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |row| {
+                    row.get(0)
+                })?;
+            if violations > 0 {
+                return Err(StoreError::Migration(format!(
+                    "migration v{version} would leave {violations} broken foreign key references"
+                )));
+            }
             self.set_schema_version(version)?;
             tx.commit()?;
         }
 
-        if current < supported {
-            info!(version = supported, "database migration complete");
-        }
         Ok(())
     }
 
@@ -302,7 +377,8 @@ impl Database {
         self.conn.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA foreign_keys = ON;
-             PRAGMA busy_timeout = 5000;",
+             PRAGMA busy_timeout = 5000;
+             PRAGMA secure_delete = ON;",
         )?;
         Ok(())
     }
@@ -321,7 +397,7 @@ impl Database {
     ///
     /// Any other failure is an error: reading it as 0 would re-run every
     /// migration on a database that already has them.
-    fn get_schema_version(&self) -> Result<u32> {
+    pub(crate) fn get_schema_version(&self) -> Result<u32> {
         let version: Option<u32> = self
             .conn
             .query_row("SELECT version FROM _schema_version LIMIT 1", [], |row| {
@@ -448,6 +524,14 @@ pub mod account_keys {
     pub const VERIFICATION_SESSION_ID: &str = "verification_session_id";
 }
 
+/// Remove a file if it exists.
+fn remove_if_exists(path: &Path) -> std::io::Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -548,10 +632,9 @@ mod tests {
         use signal_rs_protocol::ServiceIdKind;
         use signal_rs_protocol::stores::IdentityKeyStore;
 
-        let db = Database::open_in_memory().unwrap();
         // A database as version 3 left it: the manager wrote both ids as text,
         // which the protocol store could not read.
-        db.set_schema_version(3).unwrap();
+        let db = Database::in_memory_at_version(3).unwrap();
         db.set_kv_string(account_keys::REGISTRATION_ID, "12345")
             .unwrap();
         db.set_kv_string(account_keys::PNI_REGISTRATION_ID, "6789")
@@ -570,8 +653,7 @@ mod tests {
     fn a_registration_id_that_is_not_a_number_is_reported() {
         use signal_rs_protocol::ServiceIdKind;
 
-        let db = Database::open_in_memory().unwrap();
-        db.set_schema_version(3).unwrap();
+        let db = Database::in_memory_at_version(3).unwrap();
         db.set_kv_string(account_keys::REGISTRATION_ID, "garbage")
             .unwrap();
         db.migrate().unwrap();

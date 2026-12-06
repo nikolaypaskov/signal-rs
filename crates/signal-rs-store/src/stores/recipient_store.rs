@@ -10,7 +10,45 @@ use crate::database::Database;
 use crate::error::{Result, StoreError};
 use crate::models::recipient::Recipient;
 
-/// Recipient store operations on the database.
+/// Identifiers of one account, from a source that links them: CDSI, a
+/// contacts sync or a storage record. Each is unique to one recipient.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RecipientIds<'a> {
+    /// The account identity (ACI).
+    pub aci: Option<&'a str>,
+    /// The phone number identity (PNI).
+    pub pni: Option<&'a str>,
+    /// The phone number (E.164).
+    pub number: Option<&'a str>,
+    /// The username.
+    pub username: Option<&'a str>,
+}
+
+/// Columns that describe a recipient, kept from a merged row when the row it
+/// is merged into has none (see [`Database::merge_recipients`]).
+const DESCRIPTIVE_COLUMNS: &[&str] = &[
+    "storage_record",
+    "profile_key",
+    "profile_key_credential",
+    "given_name",
+    "family_name",
+    "nick_name",
+    "color",
+    "discoverable",
+    "nick_name_given_name",
+    "nick_name_family_name",
+    "note",
+    "profile_phone_number_sharing",
+    "profile_given_name",
+    "profile_family_name",
+    "profile_about",
+    "profile_about_emoji",
+    "profile_avatar_url_path",
+    "profile_mobile_coin_address",
+    "profile_unidentified_access_mode",
+    "profile_capabilities",
+];
+
 impl Database {
     /// Get a recipient by primary key.
     pub fn get_recipient_by_id(&self, id: i64) -> Result<Option<Recipient>> {
@@ -214,30 +252,61 @@ impl Database {
         })
     }
 
+    /// Our own recipient, created if needed; `None` until our ACI is known.
+    ///
+    /// Messages we send name it as their sender.
+    pub fn self_recipient(&self) -> Result<Option<Recipient>> {
+        match self.get_kv_string(crate::database::account_keys::ACI_UUID)? {
+            Some(aci) => self.get_or_create_recipient(&aci).map(Some),
+            None => Ok(None),
+        }
+    }
+
     /// Delete a recipient by ID.
+    ///
+    /// A recipient that messages or a conversation refer to is kept, and
+    /// this fails with [`StoreError::RecipientHasHistory`]: hide it instead.
     pub fn delete_recipient(&self, id: i64) -> Result<()> {
         debug!(id, "deleting recipient");
-        let affected = self
-            .conn()
-            .execute("DELETE FROM recipient WHERE _id = ?1", [id])?;
-        if affected == 0 {
-            return Err(StoreError::NotFound(format!("recipient with id {id}")));
-        }
-        Ok(())
+        self.write_transaction(|| {
+            // The schema refuses it too (ON DELETE RESTRICT), but SQLite
+            // reports that as a generic constraint failure.
+            let has_history: bool = self.conn().query_row(
+                "SELECT EXISTS (SELECT 1 FROM thread WHERE recipient_id = ?1)
+                     OR EXISTS (SELECT 1 FROM message WHERE sender_id = ?1)",
+                [id],
+                |row| row.get(0),
+            )?;
+            if has_history {
+                return Err(StoreError::RecipientHasHistory(id));
+            }
+            let affected = self
+                .conn()
+                .execute("DELETE FROM recipient WHERE _id = ?1", [id])?;
+            if affected == 0 {
+                return Err(StoreError::NotFound(format!("recipient with id {id}")));
+            }
+            Ok(())
+        })
     }
 
     /// Search recipients by matching against name, number, and username fields.
     pub fn search_recipients(&self, query: &str) -> Result<Vec<Recipient>> {
         debug!(query, "searching recipients");
-        let pattern = format!("%{query}%");
+        // `%` and `_` in the query are text, not wildcards.
+        let escaped = query
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let pattern = format!("%{escaped}%");
         let mut stmt = self.conn().prepare(
             "SELECT * FROM recipient
-             WHERE given_name LIKE ?1
-                OR family_name LIKE ?1
-                OR number LIKE ?1
-                OR username LIKE ?1
-                OR profile_given_name LIKE ?1
-                OR profile_family_name LIKE ?1
+             WHERE given_name LIKE ?1 ESCAPE '\\'
+                OR family_name LIKE ?1 ESCAPE '\\'
+                OR number LIKE ?1 ESCAPE '\\'
+                OR username LIKE ?1 ESCAPE '\\'
+                OR profile_given_name LIKE ?1 ESCAPE '\\'
+                OR profile_family_name LIKE ?1 ESCAPE '\\'
              ORDER BY _id",
         )?;
         let rows = stmt
@@ -292,19 +361,65 @@ impl Database {
 
     /// Merge two recipients by moving all references from secondary to primary,
     /// then deleting the secondary recipient.
+    ///
+    /// If both have a conversation, the secondary's messages move into the
+    /// primary's; a message stored under both (same timestamp) is kept once.
+    /// What only the secondary knew (an identifier, a name, a profile key) is
+    /// kept, and if either was blocked or shared our profile, the result is.
     pub fn merge_recipients(&self, primary_id: i64, secondary_id: i64) -> Result<()> {
         debug!(primary_id, secondary_id, "merging recipients");
         self.write_transaction(|| {
+            let secondary = self
+                .get_recipient_by_id(secondary_id)?
+                .ok_or_else(|| StoreError::NotFound(format!("recipient with id {secondary_id}")))?;
+            let fill = DESCRIPTIVE_COLUMNS
+                .iter()
+                .map(|c| format!("{c} = COALESCE({c}, (SELECT {c} FROM recipient WHERE _id = ?2))"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.conn().execute(
+                &format!(
+                    "UPDATE recipient SET {fill},
+                         blocked = max(blocked, (SELECT blocked FROM recipient WHERE _id = ?2)),
+                         profile_sharing = max(profile_sharing,
+                             (SELECT profile_sharing FROM recipient WHERE _id = ?2))
+                     WHERE _id = ?1"
+                ),
+                rusqlite::params![primary_id, secondary_id],
+            )?;
             // Update message sender references.
             self.conn().execute(
                 "UPDATE message SET sender_id = ?1 WHERE sender_id = ?2",
                 rusqlite::params![primary_id, secondary_id],
             )?;
-            // Update thread recipient references.
-            self.conn().execute(
-                "UPDATE thread SET recipient_id = ?1 WHERE recipient_id = ?2",
-                rusqlite::params![primary_id, secondary_id],
-            )?;
+            // One conversation per recipient: fold the secondary's into the
+            // primary's when both exist.
+            let primary_thread: Option<i64> = self
+                .conn()
+                .query_row(
+                    "SELECT _id FROM thread WHERE recipient_id = ?1",
+                    [primary_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let secondary_thread: Option<i64> = self
+                .conn()
+                .query_row(
+                    "SELECT _id FROM thread WHERE recipient_id = ?1",
+                    [secondary_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            match (primary_thread, secondary_thread) {
+                (Some(keep), Some(merged)) => self.merge_threads(keep, merged)?,
+                (None, Some(_)) => {
+                    self.conn().execute(
+                        "UPDATE thread SET recipient_id = ?1 WHERE recipient_id = ?2",
+                        rusqlite::params![primary_id, secondary_id],
+                    )?;
+                }
+                _ => {}
+            }
             // Update group member references (delete duplicates first to avoid UNIQUE constraint).
             self.conn().execute(
                 "DELETE FROM group_v2_member
@@ -316,18 +431,172 @@ impl Database {
                 "UPDATE group_v2_member SET recipient_id = ?1 WHERE recipient_id = ?2",
                 rusqlite::params![primary_id, secondary_id],
             )?;
-            // Delete the secondary recipient.
+            // Delete the secondary recipient, then give its identifiers (unique,
+            // so not before) to the primary where it has none.
             self.conn()
                 .execute("DELETE FROM recipient WHERE _id = ?1", [secondary_id])?;
+            self.conn().execute(
+                "UPDATE recipient SET
+                     aci = COALESCE(aci, ?2), pni = COALESCE(pni, ?3),
+                     number = COALESCE(number, ?4), username = COALESCE(username, ?5),
+                     storage_id = COALESCE(storage_id, ?6)
+                 WHERE _id = ?1",
+                rusqlite::params![
+                    primary_id,
+                    secondary.aci,
+                    secondary.pni,
+                    secondary.number,
+                    secondary.username,
+                    secondary.storage_id,
+                ],
+            )?;
             Ok(())
         })
     }
 
+    /// The one recipient that `ids` belong to, created if none matches.
+    ///
+    /// Rows that each hold some of the identifiers (say, one created from a
+    /// phone number and one from an incoming message) are merged into one,
+    /// the ACI's row if there is one, with their conversations. An
+    /// identifier held by a row with a different ACI has moved to this
+    /// account (a number or username changed hands) and is taken from it.
+    pub fn resolve_recipient(&self, ids: RecipientIds<'_>) -> Result<Recipient> {
+        debug!(?ids, "resolving recipient");
+        if ids.aci.is_none() && ids.pni.is_none() && ids.number.is_none() && ids.username.is_none()
+        {
+            return Err(StoreError::InvalidData(
+                "a recipient needs at least one identifier".into(),
+            ));
+        }
+        self.write_transaction(|| {
+            let lookup =
+                |value: Option<&str>, find: fn(&Self, &str) -> Result<Option<Recipient>>| {
+                    value
+                        .map(|v| find(self, v))
+                        .transpose()
+                        .map(Option::flatten)
+                };
+            let by_aci = lookup(ids.aci, Self::get_recipient_by_aci)?;
+            let others = [
+                ("pni", lookup(ids.pni, Self::get_recipient_by_pni)?),
+                ("number", lookup(ids.number, Self::get_recipient_by_number)?),
+                (
+                    "username",
+                    lookup(ids.username, Self::get_recipient_by_username)?,
+                ),
+            ];
+            // Whose identifiers these are: the given ACI, or else the ACI of
+            // the first row found that has one.
+            let account = ids.aci.map(str::to_owned).or_else(|| {
+                others
+                    .iter()
+                    .find_map(|(_, row)| row.as_ref().and_then(|r| r.aci.clone()))
+            });
+
+            let mut primary = by_aci.map(|r| r.id);
+            let mut merged = Vec::new();
+            for (column, row) in others {
+                let Some(row) = row else { continue };
+                if primary == Some(row.id) || merged.contains(&row.id) {
+                    continue;
+                }
+                match (&row.aci, &account) {
+                    (Some(theirs), Some(ours)) if theirs != ours => {
+                        debug!(column, from = row.id, "identifier moved to another account");
+                        self.conn().execute(
+                            &format!("UPDATE recipient SET {column} = NULL WHERE _id = ?1"),
+                            [row.id],
+                        )?;
+                    }
+                    // The account's own row comes first.
+                    (Some(_), _) => {
+                        if let Some(previous) = primary.replace(row.id) {
+                            merged.push(previous);
+                        }
+                    }
+                    (None, _) => match primary {
+                        Some(_) => merged.push(row.id),
+                        None => primary = Some(row.id),
+                    },
+                }
+            }
+
+            let id = match primary {
+                Some(id) => id,
+                None => {
+                    self.conn()
+                        .execute("INSERT INTO recipient DEFAULT VALUES", [])?;
+                    self.conn().last_insert_rowid()
+                }
+            };
+            for secondary in merged {
+                debug!(
+                    primary = id,
+                    secondary, "merging recipients that are one account"
+                );
+                self.merge_recipients(id, secondary)?;
+            }
+            self.conn().execute(
+                "UPDATE recipient SET
+                     aci = COALESCE(?2, aci), pni = COALESCE(?3, pni),
+                     number = COALESCE(?4, number), username = COALESCE(?5, username)
+                 WHERE _id = ?1",
+                rusqlite::params![id, ids.aci, ids.pni, ids.number, ids.username],
+            )?;
+            self.get_recipient_by_id(id)?.ok_or_else(|| {
+                StoreError::NotFound(format!("recipient with id {id} not found after resolving"))
+            })
+        })
+    }
+
+    /// Move the messages of thread `merged` into `keep` and delete `merged`.
+    /// A message both threads hold (same sender and timestamp) is kept once,
+    /// with the reactions of both copies.
+    fn merge_threads(&self, keep: i64, merged: i64) -> Result<()> {
+        // Reactions of a duplicate move to the copy that is kept (a sender's
+        // reaction already there wins), then the duplicate goes.
+        self.conn().execute(
+            "UPDATE OR IGNORE reaction SET message_id = (
+                 SELECT k._id FROM message k, message d
+                 WHERE d._id = reaction.message_id AND k.thread_id = ?1
+                   AND k.sender_id IS d.sender_id AND k.timestamp = d.timestamp)
+             WHERE message_id IN (
+                 SELECT d._id FROM message d JOIN message k
+                   ON k.thread_id = ?1 AND k.sender_id IS d.sender_id
+                  AND k.timestamp = d.timestamp
+                 WHERE d.thread_id = ?2)",
+            rusqlite::params![keep, merged],
+        )?;
+        self.conn().execute(
+            "DELETE FROM message WHERE thread_id = ?2 AND EXISTS (
+                 SELECT 1 FROM message k WHERE k.thread_id = ?1
+                   AND k.sender_id IS message.sender_id AND k.timestamp = message.timestamp)",
+            rusqlite::params![keep, merged],
+        )?;
+        self.conn().execute(
+            "UPDATE message SET thread_id = ?1 WHERE thread_id = ?2",
+            rusqlite::params![keep, merged],
+        )?;
+        self.conn().execute(
+            "UPDATE thread SET
+                 unread_count = unread_count + (SELECT unread_count FROM thread WHERE _id = ?2),
+                 last_message_timestamp = max(
+                     COALESCE(last_message_timestamp, 0),
+                     COALESCE((SELECT last_message_timestamp FROM thread WHERE _id = ?2), 0))
+             WHERE _id = ?1",
+            rusqlite::params![keep, merged],
+        )?;
+        self.conn()
+            .execute("DELETE FROM thread WHERE _id = ?1", [merged])?;
+        Ok(())
+    }
+
     /// Upsert a recipient from a storage sync contact record.
     ///
-    /// Looks up an existing recipient by ACI. If found, updates all supplied
-    /// fields. If not found, inserts a new row. Uses a single SQL statement
-    /// with `INSERT ... ON CONFLICT DO UPDATE` for atomicity.
+    /// Finds the recipient by every identifier given, merging rows that are
+    /// the same account (see [`Database::resolve_recipient`]), then updates
+    /// the supplied fields, all in one transaction.
     #[allow(clippy::too_many_arguments)]
     pub fn upsert_recipient_from_sync(
         &self,
@@ -352,6 +621,16 @@ impl Database {
         note: Option<&str>,
     ) -> Result<Recipient> {
         debug!(aci, "upsert recipient from sync");
+        self.write_transaction(|| {
+        // Merge the rows these identifiers are spread over first, so that
+        // the statement below updates the one row and no other row holds the
+        // number, PNI or username.
+        self.resolve_recipient(RecipientIds {
+            aci: Some(aci),
+            pni,
+            number,
+            username,
+        })?;
         self.conn().execute(
             "INSERT INTO recipient (
                 aci, storage_id, storage_record, number, pni, username,
@@ -410,6 +689,7 @@ impl Database {
 
         self.get_recipient_by_aci(aci)?.ok_or_else(|| {
             StoreError::NotFound(format!("recipient with aci {aci} not found after upsert"))
+        })
         })
     }
 
