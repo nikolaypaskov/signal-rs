@@ -211,3 +211,83 @@ pub enum Command {
     /// Show version information
     Version,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn the_command_definition_is_consistent() {
+        Cli::command().debug_assert();
+    }
+
+    /// The shortest command line clap accepts for `command`: each
+    /// required argument with a value it allows.
+    fn minimal_args(command: &clap::Command) -> Vec<String> {
+        let mut args = Vec::new();
+        for arg in command.get_arguments().filter(|a| a.is_required_set()) {
+            let value = arg
+                .get_possible_values()
+                .first()
+                .map(|v| v.get_name().to_owned())
+                // Parses as text and as a number.
+                .unwrap_or_else(|| "1".to_owned());
+            if arg.is_positional() {
+                args.push(value);
+            } else if let Some(long) = arg.get_long() {
+                args.push(format!("--{long}"));
+                if arg.get_action().takes_values() {
+                    args.push(value);
+                }
+            }
+        }
+        args
+    }
+
+    /// Every subcommand, as the words that select it, with the minimal
+    /// arguments of each level.
+    fn every_command_line() -> Vec<Vec<String>> {
+        fn walk(command: &clap::Command, prefix: Vec<String>, out: &mut Vec<Vec<String>>) {
+            for sub in command.get_subcommands() {
+                let mut line = prefix.clone();
+                line.push(sub.get_name().to_owned());
+                line.extend(minimal_args(sub));
+                if sub.has_subcommands() {
+                    walk(sub, line, out);
+                } else {
+                    out.push(line);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(&Cli::command(), vec!["signal-rs".to_owned()], &mut out);
+        out
+    }
+
+    #[test]
+    fn every_subcommand_parses_with_minimal_arguments() {
+        let lines = every_command_line();
+        assert!(lines.len() > 50, "found only {} commands", lines.len());
+        let mut failures = Vec::new();
+        for line in &lines {
+            // A definition clash panics while the arguments are read into
+            // the structs, so catch it per command and report them all.
+            let parsed = std::panic::catch_unwind(|| Cli::try_parse_from(line));
+            match parsed {
+                Ok(Ok(_)) => {}
+                Ok(Err(e)) => failures.push(format!("{}: {}", line.join(" "), e.kind())),
+                Err(panic) => failures.push(format!(
+                    "{}: panicked: {}",
+                    line.join(" "),
+                    panic
+                        .downcast_ref::<String>()
+                        .map(String::as_str)
+                        .or_else(|| panic.downcast_ref::<&str>().copied())
+                        .unwrap_or("?")
+                )),
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+}

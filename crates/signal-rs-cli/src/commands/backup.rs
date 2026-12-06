@@ -20,9 +20,9 @@ pub enum BackupAction {
 
 #[derive(clap::Args)]
 pub struct ExportArgs {
-    /// Output file path (defaults to stdout)
+    /// File to write the backup to (defaults to stdout)
     #[arg(short, long)]
-    pub output: Option<String>,
+    pub file: Option<String>,
 }
 
 #[derive(clap::Args)]
@@ -176,7 +176,7 @@ async fn execute_export(args: ExportArgs, global: &GlobalOpts) -> Result<()> {
     let json = serde_json::to_string_pretty(&backup)
         .map_err(|e| color_eyre::eyre::eyre!("failed to serialize backup: {e}"))?;
 
-    if let Some(ref output_path) = args.output {
+    if let Some(ref output_path) = args.file {
         // The export holds every message in plain text: owner-only.
         signal_rs_store::files::write_private_file(
             std::path::Path::new(output_path),
