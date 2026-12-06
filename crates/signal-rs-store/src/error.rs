@@ -25,6 +25,19 @@ pub enum StoreError {
     #[error("migration error: {0}")]
     Migration(String),
 
+    /// The database was written by a newer version of signal-rs, whose
+    /// schema this build does not know.
+    #[error(
+        "the database has schema version {found}, but this build supports up to {supported}; \
+         use a newer signal-rs"
+    )]
+    SchemaTooNew {
+        /// The version recorded in the database.
+        found: u32,
+        /// The newest version this build can migrate to.
+        supported: u32,
+    },
+
     /// The database passphrase is incorrect.
     #[error("wrong passphrase: could not decrypt database")]
     WrongPassphrase,

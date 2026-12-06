@@ -7,11 +7,11 @@ use std::fs;
 use std::io::Read;
 use std::path::Path;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use tracing::{debug, info};
 
 use crate::error::{Result, StoreError};
-use crate::migrations::{CURRENT_VERSION, MIGRATIONS};
+use crate::migrations::MIGRATIONS;
 
 /// The SQLite database connection manager.
 ///
@@ -111,30 +111,54 @@ impl Database {
     }
 
     /// Run all pending migrations.
+    ///
+    /// Each migration and the version bump that records it run in one
+    /// `BEGIN IMMEDIATE` transaction, so a migration that stops midway (an
+    /// error, a crash, a full disk) leaves the database as it was. A database
+    /// whose schema is newer than this build knows is refused.
     pub fn migrate(&self) -> Result<()> {
+        self.apply_migrations(MIGRATIONS)
+    }
+
+    /// Apply the migrations in `migrations` (ascending versions) that the
+    /// database does not have yet.
+    fn apply_migrations(&self, migrations: &[(u32, &str)]) -> Result<()> {
         self.ensure_version_table()?;
+        let supported = migrations.last().map_or(0, |&(version, _)| version);
         let current = self.get_schema_version()?;
         debug!(
             current_version = current,
-            target_version = CURRENT_VERSION,
+            target_version = supported,
             "checking migrations"
         );
-
-        if current >= CURRENT_VERSION {
-            return Ok(());
+        if current > supported {
+            return Err(StoreError::SchemaTooNew {
+                found: current,
+                supported,
+            });
         }
 
-        for &(version, sql) in MIGRATIONS {
-            if version > current {
-                info!(version, "applying migration");
-                self.conn.execute_batch(sql).map_err(|e| {
-                    StoreError::Migration(format!("failed to apply migration v{version}: {e}"))
-                })?;
-                self.set_schema_version(version)?;
+        for &(version, sql) in migrations {
+            if version <= current {
+                continue;
             }
+            // Dropping the transaction without committing rolls it back.
+            let tx = Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)?;
+            // Another process may have applied it while we waited for the lock.
+            if self.get_schema_version()? >= version {
+                continue;
+            }
+            info!(version, "applying migration");
+            tx.execute_batch(sql).map_err(|e| {
+                StoreError::Migration(format!("failed to apply migration v{version}: {e}"))
+            })?;
+            self.set_schema_version(version)?;
+            tx.commit()?;
         }
 
-        info!(version = CURRENT_VERSION, "database migration complete");
+        if current < supported {
+            info!(version = supported, "database migration complete");
+        }
         Ok(())
     }
 
@@ -264,13 +288,17 @@ impl Database {
     }
 
     /// Read the current schema version (0 if no version row exists).
+    ///
+    /// Any other failure is an error: reading it as 0 would re-run every
+    /// migration on a database that already has them.
     fn get_schema_version(&self) -> Result<u32> {
         let version: Option<u32> = self
             .conn
             .query_row("SELECT version FROM _schema_version LIMIT 1", [], |row| {
                 row.get(0)
             })
-            .ok();
+            .optional()
+            .map_err(|e| StoreError::Migration(format!("cannot read the schema version: {e}")))?;
         Ok(version.unwrap_or(0))
     }
 
@@ -327,6 +355,125 @@ pub mod account_keys {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::migrations::CURRENT_VERSION;
+
+    /// A database file in the temporary directory, removed on drop.
+    struct TempDb(std::path::PathBuf);
+
+    impl TempDb {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir()
+                .join(format!("signal-rs-store-{name}-{}.db", std::process::id()));
+            let db = Self(path);
+            db.remove();
+            db
+        }
+
+        fn remove(&self) {
+            for suffix in ["", "-wal", "-shm"] {
+                let mut path = self.0.clone().into_os_string();
+                path.push(suffix);
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+
+    impl Drop for TempDb {
+        fn drop(&mut self) {
+            self.remove();
+        }
+    }
+
+    fn table_exists(db: &Database, name: &str) -> bool {
+        db.conn()
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE name = ?1",
+                [name],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+            > 0
+    }
+
+    /// The real migrations plus one more, whose middle statement is `middle`.
+    fn with_next_migration(middle: &str) -> Vec<(u32, String)> {
+        let mut migrations: Vec<(u32, String)> = MIGRATIONS
+            .iter()
+            .map(|&(v, sql)| (v, sql.to_string()))
+            .collect();
+        migrations.push((
+            CURRENT_VERSION + 1,
+            format!("CREATE TABLE added_first (x); {middle}; CREATE TABLE added_last (y);"),
+        ));
+        migrations
+    }
+
+    fn apply(db: &Database, migrations: &[(u32, String)]) -> Result<()> {
+        let borrowed: Vec<(u32, &str)> = migrations
+            .iter()
+            .map(|(v, sql)| (*v, sql.as_str()))
+            .collect();
+        db.apply_migrations(&borrowed)
+    }
+
+    #[test]
+    fn current_version_is_the_last_migration() {
+        assert_eq!(MIGRATIONS.last().unwrap().0, CURRENT_VERSION);
+        assert!(MIGRATIONS.windows(2).all(|w| w[0].0 < w[1].0));
+    }
+
+    #[test]
+    fn a_migration_that_fails_midway_changes_nothing() {
+        let file = TempDb::new("failed-migration");
+        {
+            let db = Database::open(&file.0, "passphrase").unwrap();
+            let error = apply(
+                &db,
+                &with_next_migration("INSERT INTO no_such_table VALUES (1)"),
+            )
+            .unwrap_err();
+            assert!(matches!(error, StoreError::Migration(_)), "{error}");
+            // The statement before the failing one was rolled back too.
+            assert!(!table_exists(&db, "added_first"));
+            assert_eq!(db.get_schema_version().unwrap(), CURRENT_VERSION);
+        }
+
+        // The database still opens, and the fixed migration applies cleanly:
+        // nothing is left behind to make it fail with "already exists".
+        let db = Database::open(&file.0, "passphrase").unwrap();
+        assert_eq!(db.get_schema_version().unwrap(), CURRENT_VERSION);
+        apply(&db, &with_next_migration("SELECT 1")).unwrap();
+        assert!(table_exists(&db, "added_first") && table_exists(&db, "added_last"));
+        assert_eq!(db.get_schema_version().unwrap(), CURRENT_VERSION + 1);
+    }
+
+    #[test]
+    fn a_database_from_a_newer_build_is_refused() {
+        let file = TempDb::new("newer-schema");
+        {
+            let db = Database::open(&file.0, "passphrase").unwrap();
+            db.set_schema_version(CURRENT_VERSION + 1).unwrap();
+        }
+        match Database::open(&file.0, "passphrase") {
+            Err(StoreError::SchemaTooNew { found, supported }) => {
+                assert_eq!((found, supported), (CURRENT_VERSION + 1, CURRENT_VERSION));
+            }
+            Err(other) => panic!("wrong error: {other}"),
+            Ok(_) => panic!("a newer schema was accepted"),
+        }
+    }
+
+    #[test]
+    fn an_unreadable_schema_version_is_an_error() {
+        let db = Database::open_in_memory().unwrap();
+        db.conn()
+            .execute("UPDATE _schema_version SET version = 'not a number'", [])
+            .unwrap();
+        // Read as 0, this would re-run every migration on a full database.
+        let error = db.migrate().unwrap_err();
+        assert!(error.to_string().contains("schema version"), "{error}");
+        assert!(db.get_schema_version().is_err());
+    }
 
     #[test]
     fn open_in_memory_and_migrate() {
