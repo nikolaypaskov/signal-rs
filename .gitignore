@@ -7,6 +7,8 @@
 
 # Database files
 *.db
+# Databases the tests open on purpose.
+!crates/*/tests/fixtures/*.db
 *.db-shm
 *.db-wal
 

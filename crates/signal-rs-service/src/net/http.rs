@@ -13,8 +13,12 @@ use crate::config::ServiceConfig;
 use crate::credentials::ServiceCredentials;
 use crate::error::{Result, ServiceError};
 
-/// User-Agent string mimicking an official Signal client to avoid server rejection.
-const USER_AGENT: &str = "Signal-Android/7.26.3 signal-rs/0.1.0";
+/// The User-Agent sent with every request: this client's own name and
+/// version. Signal's server treats `Signal-Android/…`, `Signal-iOS/…` and
+/// `Signal-Desktop/…` as its official clients and applies their version
+/// rules to them (refusing versions below a minimum, moving recent ones off
+/// REST); a third-party client is checked by its capabilities instead.
+pub(crate) const USER_AGENT: &str = concat!("signal-rs/", env!("CARGO_PKG_VERSION"));
 
 /// The most of an error response's body that is read.
 const MAX_ERROR_BODY: u64 = 64 * 1024;
