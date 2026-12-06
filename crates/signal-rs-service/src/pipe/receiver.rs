@@ -215,23 +215,12 @@ impl<
                 return Ok(None);
             }
             6 => {
-                // Sealed sender (UNIDENTIFIED_SENDER): the content field
-                // contains the sealed ciphertext which wraps the real sender
-                // identity and the encrypted Content protobuf.
-                debug!("received sealed sender envelope, unsealing");
-                let plaintext = self.cipher.decrypt_sealed_sender(&content_bytes).await?;
-
-                // Parse the decrypted bytes as a Content protobuf
-                let proto_content = signal_rs_protos::Content::decode(plaintext.data.as_slice())
-                    .map_err(|e| {
-                        ServiceError::InvalidResponse(format!(
-                            "failed to decode Content protobuf from sealed sender: {e}"
-                        ))
-                    })?;
-
-                // Route to the appropriate SignalContent variant
-                let content = self.content_from_proto(&proto_content, timestamp)?;
-                return Ok(content);
+                // Sealed sender (UNIDENTIFIED_SENDER). This receiver has no
+                // trust roots and cannot validate the sender certificate, so
+                // it refuses sealed-sender envelopes; the manager unseals them.
+                return Err(ServiceError::InvalidResponse(
+                    "sealed sender envelopes are not handled by MessageReceiver".into(),
+                ));
             }
             7 => CiphertextType::SenderKey,
             8 => CiphertextType::Plaintext,

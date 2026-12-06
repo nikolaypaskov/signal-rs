@@ -11,8 +11,6 @@ use serde::{Deserialize, Serialize};
 use tracing::{debug, info, warn};
 use uuid::Uuid;
 
-use signal_rs_protocol::sealed_sender;
-use signal_rs_protocol::stores::IdentityKeyStore;
 use signal_rs_store::models::message::MessageType;
 use signal_rs_store::{Database, StoreError};
 
@@ -56,12 +54,10 @@ impl ReceiveHelper {
 
     /// Process a batch of incoming messages from the WebSocket pipe.
     ///
-    /// Takes raw envelope bytes, decrypts them, and converts them into
-    /// application-level Message structs. Also stores received messages
-    /// in the local database.
-    ///
-    /// For sealed-sender envelopes (type 6), the local identity key pair
-    /// is loaded from the database to perform the unseal operation.
+    /// Takes envelopes whose content the manager has already decrypted and
+    /// authenticated (type 8, PLAINTEXT_CONTENT), and converts them into
+    /// application-level Message structs. Also stores received messages in
+    /// the local database. Envelopes of any other type are dropped.
     pub async fn process_incoming(
         &self,
         db: &Database,
@@ -136,49 +132,20 @@ impl ReceiveHelper {
             return Ok(None);
         }
 
-        // Step 2: Handle sealed sender envelopes (type 6 = UNIDENTIFIED_SENDER).
-        // For sealed sender, the content field contains the sealed ciphertext
-        // which wraps sender info + the real Content protobuf.
-        let (source_uuid_str, content_bytes) = if envelope_type == 6 {
-            let sealed_data = match envelope.content {
-                Some(ref c) => c.clone(),
-                None => {
-                    warn!("sealed sender envelope has no content");
-                    return Ok(None);
-                }
-            };
+        // Step 2: This helper only handles content the manager has already
+        // decrypted and authenticated, which it passes on as type 8
+        // (PLAINTEXT_CONTENT). Any other type would mean reading ciphertext,
+        // or an unvalidated sealed-sender envelope, as plaintext.
+        if envelope_type != 8 {
+            warn!(
+                envelope_type,
+                "receive helper got an envelope that was not decrypted; dropping it"
+            );
+            return Ok(None);
+        }
 
-            let identity = match db.get_identity_key_pair() {
-                Ok(id) => id,
-                Err(e) => {
-                    warn!(error = %e, "sealed sender envelope received but failed to load identity key");
-                    return Ok(None);
-                }
-            };
-
-            match sealed_sender::unseal(&sealed_data, &identity, timestamp) {
-                Ok(unsealed) => {
-                    let sender_uuid = unsealed.sender_uuid.to_string();
-                    info!(
-                        sender = %sender_uuid,
-                        device = unsealed.sender_device_id.value(),
-                        msg_type = unsealed.msg_type,
-                        timestamp,
-                        "unsealed sealed sender envelope"
-                    );
-                    // Note: unsealed.content is still encrypted (inner Signal message).
-                    // In the normal flow, the manager's decrypt_envelope() handles type 6
-                    // before passing to the receive helper, so this path is only reached
-                    // if process_single_envelope is called directly with raw envelopes.
-                    (sender_uuid, unsealed.content)
-                }
-                Err(e) => {
-                    warn!(error = %e, "failed to unseal sealed sender envelope");
-                    return Err(crate::error::ManagerError::Protocol(e));
-                }
-            }
-        } else {
-            // Normal envelope: source_service_id is in the envelope header
+        // Normal envelope: source_service_id is in the envelope header
+        let (source_uuid_str, content_bytes) = {
             let source = envelope
                 .source_service_id
                 .as_deref()
@@ -295,6 +262,17 @@ impl ReceiveHelper {
         }
 
         if let Some(ref sync_message) = content.sync_message {
+            // Sync messages come from our own other devices. Accepted from
+            // anyone else, they would let a contact write into our history
+            // as "You" or change our state.
+            if !is_from_own_account(db, &source_uuid_str)? {
+                warn!(
+                    source = %source_uuid_str,
+                    "dropping sync message that did not come from our own account"
+                );
+                return Ok(None);
+            }
+
             // Handle contacts sync: parse ContactDetails records from the blob
             if let Some(ref contacts) = sync_message.contacts {
                 debug!(
@@ -905,4 +883,15 @@ impl ReceiveHelper {
         info!(timestamp, "sync transcript stored");
         Ok(Some(message))
     }
+}
+
+/// Whether `source` (an envelope's source service ID) is our own ACI.
+///
+/// An unknown source, a PNI, or an account without a stored ACI is not.
+fn is_from_own_account(db: &Database, source: &str) -> Result<bool> {
+    let own_aci = db.get_kv_string(signal_rs_store::database::account_keys::ACI_UUID)?;
+    Ok(match (own_aci, Uuid::parse_str(source)) {
+        (Some(own), Ok(source)) => Uuid::parse_str(&own).is_ok_and(|own| own == source),
+        _ => false,
+    })
 }
