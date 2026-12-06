@@ -461,16 +461,16 @@ impl ManagerImpl {
 
     /// Process a single incoming WebSocket request (envelope).
     ///
-    /// Acknowledges the request on the WebSocket, decrypts the envelope,
+    /// Acknowledges the request (through its handle), decrypts the envelope,
     /// and returns zero or more `Message` values.  This is the per-message
     /// equivalent of the batch `receive_messages` method.
     pub async fn process_incoming_ws_request(
         &self,
-        ws: &signal_rs_service::net::websocket::SignalWebSocket,
         request: signal_rs_service::net::websocket::WebSocketIncomingRequest,
     ) -> Result<Vec<Message>> {
-        // Acknowledge immediately.
-        if let Err(e) = ws.send_response(request.id, 200).await {
+        // Acknowledged before processing, as before; task 5.2 moves this
+        // after the message is stored.
+        if let Err(e) = request.ack.send(200).await {
             warn!("failed to ack message: {e}");
         }
 
@@ -2563,8 +2563,9 @@ impl SignalManager for ManagerImpl {
                 }
             };
 
-            // Acknowledge the message
-            if let Err(e) = ws.send_response(request.id, 200).await {
+            // Acknowledged before processing, as before; task 5.2 moves
+            // this after the message is stored.
+            if let Err(e) = request.ack.send(200).await {
                 warn!("failed to ack message: {e}");
             }
 

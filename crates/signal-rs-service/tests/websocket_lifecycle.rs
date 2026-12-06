@@ -265,7 +265,7 @@ async fn a_stalled_consumer_keeps_the_connection() {
             .expect("queued")
             .unwrap();
         assert_eq!(request.body.as_deref(), Some(&[n][..]));
-        client.send_response(request.id, 200).await.unwrap();
+        request.ack.send(200).await.unwrap();
     }
     for id in ids {
         let ack = socket.response_to(id, Duration::from_secs(5)).await;
