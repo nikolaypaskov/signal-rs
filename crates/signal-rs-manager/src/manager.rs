@@ -3984,8 +3984,12 @@ impl ManagerImpl {
     /// - Type 1 (CIPHERTEXT): Whisper message, decrypt with existing session
     /// - Type 3 (PREKEY_BUNDLE): Pre-key message, establish session and decrypt
     /// - Type 6 (UNIDENTIFIED_SENDER): Sealed sender, unseal then decrypt
-    /// - Type 7 (SENDER_KEY): Sender key group message
-    /// - Type 8 (PLAINTEXT_CONTENT): No decryption needed
+    ///
+    /// Every other type is an error, and the caller drops the message: nothing
+    /// read from the wire is returned as decrypted content unless it was
+    /// decrypted and authenticated. That includes type 7 (SENDER_KEY, group
+    /// messages, not implemented) and type 8 (PLAINTEXT_CONTENT, used for
+    /// decryption-error messages, whose handling is not implemented).
     ///
     /// Returns `(plaintext, override_source_uuid, override_source_device)`.
     /// For type 6 (sealed sender), the source UUID and device are extracted from the
@@ -3998,10 +4002,6 @@ impl ManagerImpl {
         content_bytes: &[u8],
     ) -> Result<(Vec<u8>, Option<String>, Option<u32>)> {
         match envelope_type {
-            8 => {
-                // Plaintext content, no decryption needed
-                Ok((content_bytes.to_vec(), None, None))
-            }
             1 => {
                 // CIPHERTEXT (Whisper message) - decrypt with existing session
                 let sender_uuid = Uuid::parse_str(source_uuid_str)
@@ -4028,11 +4028,15 @@ impl ManagerImpl {
                 // Unseal the outer layer to discover the real sender, then decrypt
                 tokio::task::block_in_place(|| self.decrypt_sealed_sender(content_bytes))
             }
-            _ => {
-                // Unknown or unhandled envelope type, pass through as-is
-                debug!(envelope_type, "unhandled envelope type, passing through");
-                Ok((content_bytes.to_vec(), None, None))
-            }
+            7 => Err(ManagerError::Other(
+                "dropping sender-key (group) envelope: not supported yet".into(),
+            )),
+            8 => Err(ManagerError::Other(
+                "dropping plaintext-content envelope: its sender cannot be authenticated".into(),
+            )),
+            _ => Err(ManagerError::Other(format!(
+                "dropping envelope of unknown type {envelope_type}"
+            ))),
         }
     }
 
@@ -4263,23 +4267,17 @@ impl ManagerImpl {
             "unsealed sealed sender, decrypting inner message"
         );
 
-        // Save the sender's identity key from the sealed sender layer
-        if let Ok(identity_key) =
-            signal_rs_protocol::IdentityKey::from_bytes(&unsealed.sender_identity_key)
-        {
-            let _ = self.context.store.save_identity(&address, &identity_key);
-        }
-
+        // The identity key is saved by the inner decryption once the message
+        // has authenticated (decrypt_pre_key_message), not before.
+        //
         // Dispatch inner decryption based on the message type
         let plaintext = match unsealed.msg_type {
             3 => self.decrypt_pre_key_message(&address, &unsealed.content)?,
             1 => self.decrypt_whisper(&address, &unsealed.content)?,
-            _ => {
-                debug!(
-                    msg_type = unsealed.msg_type,
-                    "unknown inner msg_type, passing through"
-                );
-                unsealed.content
+            other => {
+                return Err(ManagerError::Other(format!(
+                    "dropping sealed-sender message with unsupported inner type {other}"
+                )));
             }
         };
 
@@ -4489,5 +4487,199 @@ impl ManagerImpl {
         let identity_key = signal_rs_protocol::IdentityKey::from_bytes(&public_with_prefix)?;
         let pair = IdentityKeyPair::new(identity_key, private_bytes.to_vec())?;
         Ok(pair)
+    }
+}
+
+#[cfg(test)]
+mod authentication_tests {
+    //! Nothing read from the wire may be taken as decrypted content unless it
+    //! was decrypted and authenticated.
+
+    use super::*;
+    use libsignal_protocol::{KeyPair, ServerCertificate, Timestamp};
+    use signal_rs_protocol::IdentityKeyPair;
+    use signal_rs_service::config::ServiceConfig;
+    use signal_rs_service::net::connection::ConnectionManager;
+    use signal_rs_store::Database;
+
+    const SENDER: Uuid = Uuid::from_u128(9);
+
+    /// Content that becomes a stored message from its claimed sender if it is
+    /// taken as decrypted.
+    fn forged_content() -> Vec<u8> {
+        signal_rs_protos::Content {
+            data_message: Some(signal_rs_protos::DataMessage {
+                body: Some("forged".into()),
+                timestamp: Some(1),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+        .encode_to_vec()
+    }
+
+    struct Fixture {
+        manager: ManagerImpl,
+        our_identity: IdentityKeyPair,
+        server_key: KeyPair,
+        server_certificate: ServerCertificate,
+    }
+
+    impl Fixture {
+        /// A manager whose sealed-sender trust root is a test server's.
+        fn new() -> Self {
+            let mut rng = rand_09::rng();
+            let trust_root = KeyPair::generate(&mut rng);
+            let server_key = KeyPair::generate(&mut rng);
+            let server_certificate =
+                ServerCertificate::new(1, server_key.public_key, &trust_root.private_key, &mut rng)
+                    .unwrap();
+
+            let mut config = ServiceConfig::production();
+            config.unidentified_sender_trust_roots =
+                vec![trust_root.public_key.serialize().to_vec()];
+            let store = Database::open_in_memory().unwrap();
+            let our_identity = IdentityKeyPair::generate();
+            store.set_identity_key_pair(&our_identity).unwrap();
+            let credentials = ServiceCredentials {
+                uuid: Some(Uuid::from_u128(7)),
+                e164: None,
+                password: Some("password".into()),
+                device_id: DeviceId(2),
+            };
+            let service = ConnectionManager::new(config.clone(), credentials);
+            Self {
+                manager: ManagerImpl::new(Context::new(config, store, service)),
+                our_identity,
+                server_key,
+                server_certificate,
+            }
+        }
+
+        /// Seal `content` to us as inner type `inner_type`, from `sender`
+        /// (device 1) with a valid sender certificate.
+        fn sealed_from(
+            &self,
+            sender: &IdentityKeyPair,
+            inner_type: u32,
+            content: &[u8],
+        ) -> Vec<u8> {
+            let certificate = libsignal_protocol::SenderCertificate::new(
+                SENDER.to_string(),
+                None,
+                libsignal_protocol::PublicKey::deserialize(sender.public_key().serialize())
+                    .unwrap(),
+                libsignal_protocol::DeviceId::try_from(1u32).unwrap(),
+                Timestamp::from_epoch_millis(u64::MAX / 2),
+                self.server_certificate.clone(),
+                &self.server_key.private_key,
+                &mut rand_09::rng(),
+            )
+            .unwrap();
+            signal_rs_protocol::seal_sealed_sender(
+                content,
+                inner_type,
+                certificate.serialized().unwrap(),
+                sender,
+                self.our_identity.public_key().serialize(),
+                1,
+                None,
+            )
+            .unwrap()
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn drops_envelope_types_that_cannot_be_authenticated() {
+        let fixture = Fixture::new();
+        // 7 is sender key, 8 plaintext content; the others are unknown.
+        for envelope_type in [0, 2, 4, 7, 8, 9, 99] {
+            let result = fixture.manager.decrypt_envelope(
+                &SENDER.to_string(),
+                1,
+                envelope_type,
+                &forged_content(),
+            );
+            assert!(
+                result.is_err(),
+                "envelope type {envelope_type} was returned as content"
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn drops_sealed_sender_messages_with_unsupported_inner_types() {
+        let fixture = Fixture::new();
+        let sender = IdentityKeyPair::generate();
+        // Inner wire types other than 1 (Whisper) and 3 (PreKey).
+        for inner_type in [7, 8, 42] {
+            let sealed = fixture.sealed_from(&sender, inner_type, &forged_content());
+            let error = fixture
+                .manager
+                .decrypt_envelope("", 0, 6, &sealed)
+                .expect_err("returned as content");
+            assert!(
+                error.to_string().contains("unsupported inner type"),
+                "inner type {inner_type}: rejected for another reason: {error}"
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn does_not_save_the_identity_of_a_sealed_sender_that_did_not_authenticate() {
+        let fixture = Fixture::new();
+        let sender = IdentityKeyPair::generate();
+        // A Whisper message with no session behind it cannot be decrypted.
+        let sealed = fixture.sealed_from(&sender, 1, b"not a signal message");
+
+        assert!(fixture.manager.decrypt_envelope("", 0, 6, &sealed).is_err());
+
+        let address = ProtocolAddress::new(ServiceId::aci(SENDER), DeviceId(1));
+        assert!(
+            fixture
+                .manager
+                .context
+                .store
+                .get_identity(&address)
+                .unwrap()
+                .is_none(),
+            "the identity key was saved before the message authenticated"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn receive_helper_only_takes_decrypted_envelopes() {
+        let envelope = |envelope_type: i32| {
+            signal_rs_protos::Envelope {
+                r#type: Some(envelope_type),
+                source_service_id: Some(SENDER.to_string()),
+                source_device: Some(1),
+                timestamp: Some(1),
+                content: Some(forged_content()),
+                ..Default::default()
+            }
+            .encode_to_vec()
+        };
+        let helper = crate::helpers::receive::ReceiveHelper::new();
+
+        for envelope_type in [0, 1, 3, 6, 7, 99] {
+            let store = Database::open_in_memory().unwrap();
+            let messages = helper
+                .process_incoming(&store, &[envelope(envelope_type)])
+                .await
+                .unwrap();
+            assert!(
+                messages.is_empty(),
+                "envelope type {envelope_type} was taken as decrypted"
+            );
+        }
+
+        // The same content, marked as decrypted by the manager, is processed.
+        let store = Database::open_in_memory().unwrap();
+        let messages = helper
+            .process_incoming(&store, &[envelope(8)])
+            .await
+            .unwrap();
+        assert_eq!(messages.len(), 1);
     }
 }

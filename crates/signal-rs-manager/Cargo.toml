@@ -37,3 +37,6 @@ libsignal-core = { workspace = true }
 rand_09 = { workspace = true }
 x25519-dalek = { workspace = true }
 reqwest = { workspace = true, features = ["rustls-tls", "blocking"] }
+
+[dev-dependencies]
+libsignal-protocol = { workspace = true }

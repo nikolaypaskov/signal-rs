@@ -54,12 +54,10 @@ impl ReceiveHelper {
 
     /// Process a batch of incoming messages from the WebSocket pipe.
     ///
-    /// Takes raw envelope bytes, decrypts them, and converts them into
-    /// application-level Message structs. Also stores received messages
-    /// in the local database.
-    ///
-    /// For sealed-sender envelopes (type 6), the local identity key pair
-    /// is loaded from the database to perform the unseal operation.
+    /// Takes envelopes whose content the manager has already decrypted and
+    /// authenticated (type 8, PLAINTEXT_CONTENT), and converts them into
+    /// application-level Message structs. Also stores received messages in
+    /// the local database. Envelopes of any other type are dropped.
     pub async fn process_incoming(
         &self,
         db: &Database,
@@ -134,13 +132,15 @@ impl ReceiveHelper {
             return Ok(None);
         }
 
-        // Step 2: Sealed sender envelopes (type 6 = UNIDENTIFIED_SENDER) must be
-        // unsealed, with their sender certificate validated, by the manager
-        // before they reach this helper (it passes them on as type 8). This
-        // helper has no trust roots and cannot validate a certificate, so it
-        // refuses them.
-        if envelope_type == 6 {
-            warn!("sealed sender envelope reached the receive helper undecrypted; dropping it");
+        // Step 2: This helper only handles content the manager has already
+        // decrypted and authenticated, which it passes on as type 8
+        // (PLAINTEXT_CONTENT). Any other type would mean reading ciphertext,
+        // or an unvalidated sealed-sender envelope, as plaintext.
+        if envelope_type != 8 {
+            warn!(
+                envelope_type,
+                "receive helper got an envelope that was not decrypted; dropping it"
+            );
             return Ok(None);
         }
 
