@@ -1451,18 +1451,12 @@ impl SignalManager for ManagerImpl {
             usernames::create_for_username(&mut rng, username.to_string(), None)
                 .map_err(|e| ManagerError::Other(format!("username encryption failed: {e}")))?;
 
-        let request = signal_rs_service::api::account::UsernameHashRequest {
-            username_hashes: vec![b64(&username_hash)],
-        };
-        let response = account_api.set_username_hash(&request).await?;
+        let reserved = account_api.reserve_username_hash(&[username_hash]).await?;
 
         // Confirm the reservation with ZK proof and encrypted username.
-        let confirm_request = signal_rs_service::api::account::ConfirmUsernameRequest {
-            username_hash: response.username_hash,
-            zk_proof: b64(&zk_proof),
-            encrypted_username: Some(b64(&encrypted_data)),
-        };
-        account_api.confirm_username(&confirm_request).await?;
+        account_api
+            .confirm_username(&reserved, &zk_proof, Some(&encrypted_data))
+            .await?;
 
         // Store locally
         tokio::task::block_in_place(|| self.context.store.set_kv_string("username", username))?;
@@ -3184,10 +3178,7 @@ impl SignalManager for ManagerImpl {
         let parsed = usernames::Username::new(username)
             .map_err(|e| ManagerError::Other(format!("invalid username format: {e}")))?;
 
-        let username_hash = parsed.hash();
-        let hash_b64 = b64(&username_hash);
-
-        let response = account_api.lookup_username_hash(&hash_b64).await?;
+        let response = account_api.lookup_username_hash(&parsed.hash()).await?;
         info!(uuid = %response.uuid, "username resolved");
         Ok(response.uuid)
     }

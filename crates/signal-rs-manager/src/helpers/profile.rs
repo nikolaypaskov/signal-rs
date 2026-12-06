@@ -11,7 +11,7 @@ use hmac::{Hmac, Mac};
 use sha2::Sha256;
 use tracing::{debug, info};
 
-use signal_rs_service::api::account::{AccountApi, ConfirmUsernameRequest, UsernameHashRequest};
+use signal_rs_service::api::account::AccountApi;
 use signal_rs_service::api::profile::{ProfileApi, SetProfileRequest};
 use signal_rs_store::Database;
 use signal_rs_store::database::account_keys;
@@ -114,8 +114,6 @@ impl ProfileHelper {
     pub async fn set_username(&self, account_api: &AccountApi<'_>, username: &str) -> Result<()> {
         debug!(%username, "setting username");
 
-        let b64 = &base64::engine::general_purpose::STANDARD;
-
         // Parse and hash the username using libsignal's username algorithm.
         // Username format is "nickname.discriminator" (e.g., "alice.42").
         let parsed = usernames::Username::new(username)
@@ -138,19 +136,11 @@ impl ProfileHelper {
             usernames::create_for_username(&mut rng, username.to_string(), None)
                 .map_err(|e| ManagerError::Other(format!("username encryption failed: {e}")))?;
 
-        // Reserve the username hash
-        let request = UsernameHashRequest {
-            username_hashes: vec![b64.encode(username_hash)],
-        };
-        let response = account_api.set_username_hash(&request).await?;
-
-        // Confirm the reserved username with ZK proof
-        let confirm_request = ConfirmUsernameRequest {
-            username_hash: response.username_hash.clone(),
-            zk_proof: b64.encode(&zk_proof),
-            encrypted_username: Some(b64.encode(&encrypted_data)),
-        };
-        account_api.confirm_username(&confirm_request).await?;
+        // Reserve the username hash, then confirm it with the ZK proof.
+        let reserved = account_api.reserve_username_hash(&[username_hash]).await?;
+        account_api
+            .confirm_username(&reserved, &zk_proof, Some(&encrypted_data))
+            .await?;
 
         info!(%username, "username set successfully");
         Ok(())

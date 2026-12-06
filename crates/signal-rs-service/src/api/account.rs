@@ -6,7 +6,7 @@
 //! - DELETE /v1/accounts/me                -- delete the account
 //! - GET    /v1/devices/                   -- list linked devices
 //! - DELETE /v1/devices/{device_id}        -- remove a linked device
-//! - PUT    /v1/accounts/username_hash     -- set username hash
+//! - PUT    /v1/accounts/username_hash/reserve -- reserve a username hash
 //! - DELETE /v1/accounts/username_hash     -- delete username
 //! - PUT    /v1/accounts/username_hash/confirm -- confirm username
 //! - GET    /v1/accounts/username_hash/{hash} -- look up username by hash
@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use signal_rs_protocol::DeviceId;
 
-use crate::error::Result;
+use crate::error::{Result, ServiceError};
 use crate::net::http::HttpClient;
 
 /// Account info returned by the "whoami" endpoint.
@@ -55,32 +55,34 @@ pub struct DevicesResponse {
     pub devices: Vec<DeviceInfo>,
 }
 
-/// Request body for setting the username hash.
-#[derive(Debug, Clone, Serialize)]
+/// The server's encoding for username hashes, proofs and ciphertexts:
+/// URL-safe base64 without padding.
+fn base64url(bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// Request body for reserving a username hash.
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct UsernameHashRequest {
-    /// The username hashes to reserve.
-    pub username_hashes: Vec<String>,
+struct ReserveUsernameRequest {
+    username_hashes: Vec<String>,
 }
 
 /// Response body from username hash reservation.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct UsernameHashResponse {
-    /// The username hash that was successfully reserved.
-    pub username_hash: String,
+struct ReserveUsernameResponse {
+    username_hash: String,
 }
 
 /// Request body for confirming a reserved username.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ConfirmUsernameRequest {
-    /// The username hash to confirm.
-    pub username_hash: String,
-    /// The zkproof for the username.
-    pub zk_proof: String,
-    /// The encrypted username (base64).
-    pub encrypted_username: Option<String>,
+struct ConfirmUsernameRequest {
+    username_hash: String,
+    zk_proof: String,
+    encrypted_username: Option<String>,
 }
 
 /// Response from looking up a username hash.
@@ -224,27 +226,41 @@ impl<'a> AccountApi<'a> {
 
     /// Reserve a username hash.
     ///
-    /// PUT /v1/accounts/username_hash
+    /// PUT /v1/accounts/username_hash/reserve
     ///
-    /// The server will attempt to reserve one of the provided hashes.
-    /// Returns the hash that was successfully reserved.
-    pub async fn set_username_hash(
-        &self,
-        request: &UsernameHashRequest,
-    ) -> Result<UsernameHashResponse> {
-        debug!("setting username hash");
-        self.http
-            .put_json("/v1/accounts/username_hash", request)
-            .await
+    /// The server reserves one of `hashes`; returns the one it reserved.
+    pub async fn reserve_username_hash(&self, hashes: &[[u8; 32]]) -> Result<Vec<u8>> {
+        use base64::Engine as _;
+        debug!("reserving username hash");
+        let request = ReserveUsernameRequest {
+            username_hashes: hashes.iter().map(|h| base64url(h)).collect(),
+        };
+        let response: ReserveUsernameResponse = self
+            .http
+            .put_json("/v1/accounts/username_hash/reserve", &request)
+            .await?;
+        base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(response.username_hash.trim_end_matches('='))
+            .map_err(|e| ServiceError::InvalidResponse(format!("reserved username hash: {e}")))
     }
 
     /// Confirm a previously reserved username.
     ///
     /// PUT /v1/accounts/username_hash/confirm
-    pub async fn confirm_username(&self, request: &ConfirmUsernameRequest) -> Result<()> {
+    pub async fn confirm_username(
+        &self,
+        hash: &[u8],
+        zk_proof: &[u8],
+        encrypted_username: Option<&[u8]>,
+    ) -> Result<()> {
         debug!("confirming username");
+        let request = ConfirmUsernameRequest {
+            username_hash: base64url(hash),
+            zk_proof: base64url(zk_proof),
+            encrypted_username: encrypted_username.map(base64url),
+        };
         self.http
-            .put_json_no_response("/v1/accounts/username_hash/confirm", request)
+            .put_json_no_response("/v1/accounts/username_hash/confirm", &request)
             .await
     }
 
@@ -259,13 +275,15 @@ impl<'a> AccountApi<'a> {
     /// Look up a user by their username hash.
     ///
     /// GET /v1/accounts/username_hash/{usernameHash}
-    pub async fn lookup_username_hash(
-        &self,
-        username_hash: &str,
-    ) -> Result<UsernameLookupResponse> {
-        let path = format!("/v1/accounts/username_hash/{username_hash}");
+    ///
+    /// The server requires this call to be anonymous: it is sent without the
+    /// account's credentials.
+    pub async fn lookup_username_hash(&self, hash: &[u8]) -> Result<UsernameLookupResponse> {
+        let path = format!("/v1/accounts/username_hash/{}", base64url(hash));
         debug!("looking up username hash");
-        self.http.get_json(&path).await
+        self.http
+            .anonymous_json::<_, ()>(reqwest::Method::GET, &path, &[], None)
+            .await
     }
 
     /// Set the phone number discoverability preference.

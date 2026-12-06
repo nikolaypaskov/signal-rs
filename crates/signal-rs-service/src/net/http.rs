@@ -390,6 +390,54 @@ impl HttpClient {
         serde_json::from_str(&text).map_err(ServiceError::Json)
     }
 
+    /// A request that never carries the account's credentials, whatever
+    /// this client holds: for endpoints the server requires to be anonymous
+    /// (the username lookup), and for requests authorized by an access key
+    /// or token instead (sealed sender), where credentials would tell the
+    /// server who is asking. `headers` carries that key or token; `body` is
+    /// the payload and its content type.
+    pub async fn anonymous_request(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Option<(Bytes, &str)>,
+    ) -> Result<Bytes> {
+        let mut req = self
+            .inner
+            .request(method, self.url(path))
+            .header("Accept", "application/json");
+        for (name, value) in headers {
+            req = req.header(*name, *value);
+        }
+        if let Some((body, content_type)) = body {
+            req = req.header("Content-Type", content_type).body(body);
+        }
+        let resp = req.send().await?;
+        let status = resp.status();
+        let retry_after = retry_after(resp.headers());
+        let body = resp.bytes().await?;
+        Self::check_status(status, retry_after, &String::from_utf8_lossy(&body))?;
+        Ok(body)
+    }
+
+    /// [`Self::anonymous_request`] with a JSON response (and JSON body).
+    pub async fn anonymous_json<T: DeserializeOwned, B: Serialize>(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Option<&B>,
+    ) -> Result<T> {
+        let body = body
+            .map(|b| serde_json::to_vec(b).map(Bytes::from))
+            .transpose()?;
+        let bytes = self
+            .anonymous_request(method, path, headers, body.map(|b| (b, "application/json")))
+            .await?;
+        serde_json::from_slice(&bytes).map_err(ServiceError::Json)
+    }
+
     /// Download `url` (no authentication) into memory; see
     /// [`HttpClient::download_to`].
     pub async fn download(&self, url: &str, max_len: u64) -> Result<Vec<u8>> {
@@ -476,34 +524,6 @@ impl HttpClient {
         Ok(resp_body)
     }
 
-    /// PUT a JSON body with an unidentified access key instead of the
-    /// standard Authorization header.  Used for sealed-sender delivery.
-    ///
-    /// The `Unidentified-Access-Key` header replaces `Authorization` so that
-    /// the server cannot identify the sender.
-    pub async fn put_json_with_unidentified_access<T: DeserializeOwned, B: Serialize>(
-        &self,
-        path: &str,
-        body: &B,
-        unidentified_access_key: &str,
-    ) -> Result<T> {
-        let url = self.url(path);
-        let resp = self
-            .inner
-            .put(&url)
-            .header("Content-Type", "application/json")
-            .header("Accept", "application/json")
-            .header("Unidentified-Access-Key", unidentified_access_key)
-            .json(body)
-            .send()
-            .await?;
-        let status = resp.status();
-        let retry_after = retry_after(resp.headers());
-        let text = resp.text().await.unwrap_or_default();
-        Self::check_status(status, retry_after, &text)?;
-        serde_json::from_str(&text).map_err(ServiceError::Json)
-    }
-
     /// Perform an authenticated DELETE request with a JSON body.
     pub async fn delete_with_json_body<B: Serialize>(&self, path: &str, body: &B) -> Result<()> {
         let url = self.url(path);
@@ -521,50 +541,6 @@ impl HttpClient {
         let text = resp.text().await.unwrap_or_default();
         Self::check_status(status, retry_after, &text)?;
         Ok(())
-    }
-
-    /// Perform a GET request with a custom header.
-    pub async fn get_with_header(
-        &self,
-        path: &str,
-        header_name: &str,
-        header_value: &str,
-    ) -> Result<Bytes> {
-        let url = self.url(path);
-        let mut req = self.inner.get(&url).header(header_name, header_value);
-        if let Some(auth) = self.authorization_header() {
-            req = req.header("Authorization", auth);
-        }
-        let resp = req.send().await?;
-        let status = resp.status();
-        let retry_after = retry_after(resp.headers());
-        let body = resp.bytes().await?;
-        Self::check_status(status, retry_after, &String::from_utf8_lossy(&body))?;
-        Ok(body)
-    }
-
-    /// GET a JSON response with a custom header.
-    pub async fn get_json_with_header<T: DeserializeOwned>(
-        &self,
-        path: &str,
-        header_name: &str,
-        header_value: &str,
-    ) -> Result<T> {
-        let url = self.url(path);
-        let mut req = self
-            .inner
-            .get(&url)
-            .header("Accept", "application/json")
-            .header(header_name, header_value);
-        if let Some(auth) = self.authorization_header() {
-            req = req.header("Authorization", auth);
-        }
-        let resp = req.send().await?;
-        let status = resp.status();
-        let retry_after = retry_after(resp.headers());
-        let text = resp.text().await.unwrap_or_default();
-        Self::check_status(status, retry_after, &text)?;
-        serde_json::from_str(&text).map_err(ServiceError::Json)
     }
 
     /// GET a JSON response without authentication.
