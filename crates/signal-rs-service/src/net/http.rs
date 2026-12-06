@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::time::Duration;
 
+use crate::api::message::{StaleDevicesResponse, StaleSessionsResponse};
 use crate::config::ServiceConfig;
 use crate::credentials::ServiceCredentials;
 use crate::error::{Result, ServiceError};
@@ -93,8 +94,9 @@ impl HttpClient {
         }
         let resp = req.send().await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         let body = resp.bytes().await?;
-        Self::check_status(status, &String::from_utf8_lossy(&body))?;
+        Self::check_status(status, retry_after, &String::from_utf8_lossy(&body))?;
         Ok(body)
     }
 
@@ -110,8 +112,9 @@ impl HttpClient {
         }
         let resp = req.send().await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         let body = resp.bytes().await?;
-        Self::check_status(status, &String::from_utf8_lossy(&body))?;
+        Self::check_status(status, retry_after, &String::from_utf8_lossy(&body))?;
         Ok(body)
     }
 
@@ -128,8 +131,9 @@ impl HttpClient {
         }
         let resp = req.send().await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         let resp_body = resp.bytes().await?;
-        Self::check_status(status, &String::from_utf8_lossy(&resp_body))?;
+        Self::check_status(status, retry_after, &String::from_utf8_lossy(&resp_body))?;
         Ok(resp_body)
     }
 
@@ -146,8 +150,9 @@ impl HttpClient {
         }
         let resp = req.send().await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         let resp_body = resp.bytes().await?;
-        Self::check_status(status, &String::from_utf8_lossy(&resp_body))?;
+        Self::check_status(status, retry_after, &String::from_utf8_lossy(&resp_body))?;
         Ok(resp_body)
     }
 
@@ -160,8 +165,9 @@ impl HttpClient {
         }
         let resp = req.send().await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         let text = resp.text().await.unwrap_or_default();
-        Self::check_status(status, &text)?;
+        Self::check_status(status, retry_after, &text)?;
         serde_json::from_str(&text).map_err(ServiceError::Json)
     }
 
@@ -178,8 +184,9 @@ impl HttpClient {
         }
         let resp = req.send().await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         let resp_body = resp.bytes().await?;
-        Self::check_status(status, &String::from_utf8_lossy(&resp_body))?;
+        Self::check_status(status, retry_after, &String::from_utf8_lossy(&resp_body))?;
         Ok(resp_body)
     }
 
@@ -196,8 +203,9 @@ impl HttpClient {
         }
         let resp = req.send().await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         let resp_body = resp.bytes().await?;
-        Self::check_status(status, &String::from_utf8_lossy(&resp_body))?;
+        Self::check_status(status, retry_after, &String::from_utf8_lossy(&resp_body))?;
         Ok(resp_body)
     }
 
@@ -210,8 +218,9 @@ impl HttpClient {
         }
         let resp = req.send().await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         let body = resp.text().await.unwrap_or_default();
-        Self::check_status(status, &body)?;
+        Self::check_status(status, retry_after, &body)?;
         Ok(())
     }
 
@@ -233,8 +242,9 @@ impl HttpClient {
         }
         let resp = req.send().await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         let text = resp.text().await.unwrap_or_default();
-        Self::check_status(status, &text)?;
+        Self::check_status(status, retry_after, &text)?;
         serde_json::from_str(&text).map_err(ServiceError::Json)
     }
 
@@ -260,8 +270,9 @@ impl HttpClient {
         }
         let resp = req.send().await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         let text = resp.text().await.unwrap_or_default();
-        Self::check_status(status, &text)?;
+        Self::check_status(status, retry_after, &text)?;
         serde_json::from_str(&text).map_err(ServiceError::Json)
     }
 
@@ -283,8 +294,9 @@ impl HttpClient {
         }
         let resp = req.send().await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         let text = resp.text().await.unwrap_or_default();
-        Self::check_status(status, &text)?;
+        Self::check_status(status, retry_after, &text)?;
         serde_json::from_str(&text).map_err(ServiceError::Json)
     }
 
@@ -304,8 +316,9 @@ impl HttpClient {
             .send()
             .await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         let text = resp.text().await.unwrap_or_default();
-        Self::check_status(status, &text)?;
+        Self::check_status(status, retry_after, &text)?;
         serde_json::from_str(&text).map_err(ServiceError::Json)
     }
 
@@ -327,8 +340,9 @@ impl HttpClient {
         }
         let resp = req.send().await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         let text = resp.text().await.unwrap_or_default();
-        Self::check_status(status, &text)?;
+        Self::check_status(status, retry_after, &text)?;
         serde_json::from_str(&text).map_err(ServiceError::Json)
     }
 
@@ -345,8 +359,9 @@ impl HttpClient {
         }
         let resp = req.send().await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         let text = resp.text().await.unwrap_or_default();
-        Self::check_status(status, &text)?;
+        Self::check_status(status, retry_after, &text)?;
         Ok(())
     }
 
@@ -370,8 +385,9 @@ impl HttpClient {
             .send()
             .await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         let text = resp.text().await.unwrap_or_default();
-        Self::check_status(status, &text)?;
+        Self::check_status(status, retry_after, &text)?;
         serde_json::from_str(&text).map_err(ServiceError::Json)
     }
 
@@ -379,8 +395,9 @@ impl HttpClient {
     pub async fn get_unauthenticated(&self, url: &str) -> Result<Bytes> {
         let resp = self.inner.get(url).send().await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         let body = resp.bytes().await?;
-        Self::check_status(status, &String::from_utf8_lossy(&body))?;
+        Self::check_status(status, retry_after, &String::from_utf8_lossy(&body))?;
         Ok(body)
     }
 
@@ -394,8 +411,9 @@ impl HttpClient {
             .send()
             .await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         let text = resp.text().await.unwrap_or_default();
-        Self::check_status(status, &text)?;
+        Self::check_status(status, retry_after, &text)?;
         Ok(())
     }
 
@@ -412,8 +430,9 @@ impl HttpClient {
         }
         let resp = req.send().await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         let resp_body = resp.bytes().await?;
-        Self::check_status(status, &String::from_utf8_lossy(&resp_body))?;
+        Self::check_status(status, retry_after, &String::from_utf8_lossy(&resp_body))?;
         Ok(resp_body)
     }
 
@@ -439,8 +458,9 @@ impl HttpClient {
             .send()
             .await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         let text = resp.text().await.unwrap_or_default();
-        Self::check_status(status, &text)?;
+        Self::check_status(status, retry_after, &text)?;
         serde_json::from_str(&text).map_err(ServiceError::Json)
     }
 
@@ -457,8 +477,9 @@ impl HttpClient {
         }
         let resp = req.send().await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         let text = resp.text().await.unwrap_or_default();
-        Self::check_status(status, &text)?;
+        Self::check_status(status, retry_after, &text)?;
         Ok(())
     }
 
@@ -476,8 +497,9 @@ impl HttpClient {
         }
         let resp = req.send().await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         let body = resp.bytes().await?;
-        Self::check_status(status, &String::from_utf8_lossy(&body))?;
+        Self::check_status(status, retry_after, &String::from_utf8_lossy(&body))?;
         Ok(body)
     }
 
@@ -499,8 +521,9 @@ impl HttpClient {
         }
         let resp = req.send().await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         let text = resp.text().await.unwrap_or_default();
-        Self::check_status(status, &text)?;
+        Self::check_status(status, retry_after, &text)?;
         serde_json::from_str(&text).map_err(ServiceError::Json)
     }
 
@@ -514,8 +537,9 @@ impl HttpClient {
             .send()
             .await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         let text = resp.text().await.unwrap_or_default();
-        Self::check_status(status, &text)?;
+        Self::check_status(status, retry_after, &text)?;
         serde_json::from_str(&text).map_err(ServiceError::Json)
     }
 
@@ -553,8 +577,9 @@ impl HttpClient {
             .send()
             .await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         let body = resp.bytes().await?;
-        Self::check_status(status, &String::from_utf8_lossy(&body))?;
+        Self::check_status(status, retry_after, &String::from_utf8_lossy(&body))?;
         Ok(body)
     }
 
@@ -568,11 +593,12 @@ impl HttpClient {
             .send()
             .await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         if status == reqwest::StatusCode::NO_CONTENT {
             return Ok(None);
         }
         let body = resp.bytes().await?;
-        Self::check_status(status, &String::from_utf8_lossy(&body))?;
+        Self::check_status(status, retry_after, &String::from_utf8_lossy(&body))?;
         Ok(Some(body))
     }
 
@@ -587,8 +613,9 @@ impl HttpClient {
             .send()
             .await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         let resp_body = resp.bytes().await?;
-        Self::check_status(status, &String::from_utf8_lossy(&resp_body))?;
+        Self::check_status(status, retry_after, &String::from_utf8_lossy(&resp_body))?;
         Ok(resp_body)
     }
 
@@ -608,8 +635,9 @@ impl HttpClient {
             .send()
             .await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         let resp_body = resp.bytes().await?;
-        Self::check_status(status, &String::from_utf8_lossy(&resp_body))?;
+        Self::check_status(status, retry_after, &String::from_utf8_lossy(&resp_body))?;
         Ok(resp_body)
     }
 
@@ -622,8 +650,9 @@ impl HttpClient {
             .send()
             .await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         let body = resp.text().await.unwrap_or_default();
-        Self::check_status(status, &body)?;
+        Self::check_status(status, retry_after, &body)?;
         Ok(())
     }
 
@@ -643,8 +672,9 @@ impl HttpClient {
             .send()
             .await?;
         let status = resp.status();
+        let retry_after = retry_after(resp.headers());
         let text = resp.text().await.unwrap_or_default();
-        Self::check_status(status, &text)?;
+        Self::check_status(status, retry_after, &text)?;
         Ok(())
     }
 
@@ -671,38 +701,87 @@ impl HttpClient {
     }
 
     /// Map a reqwest response status to a `ServiceError` if it indicates failure.
-    fn check_status(status: reqwest::StatusCode, body: &str) -> Result<()> {
+    /// The error for a response that is not a success, with what the server
+    /// said parsed out of its body. Only the status and the body's size are
+    /// logged: a 423 body holds credentials, a 428 body a token.
+    pub(crate) fn check_status(
+        status: reqwest::StatusCode,
+        retry_after: Option<Duration>,
+        body: &str,
+    ) -> Result<()> {
         if status.is_success() {
             return Ok(());
         }
-        // Truncate body to avoid leaking tokens or large payloads into logs/errors.
-        let truncated = log_excerpt(body);
-        tracing::debug!(status = status.as_u16(), body = %truncated, "HTTP error response");
-        match status.as_u16() {
-            401 | 403 => {
-                tracing::warn!(status = status.as_u16(), body = %truncated, "authentication failed");
-                Err(ServiceError::Authentication)
+        let code = status.as_u16();
+        tracing::debug!(status = code, body_len = body.len(), "HTTP error response");
+        Err(match code {
+            401 => ServiceError::Unauthorized,
+            403 => ServiceError::Forbidden,
+            404 => ServiceError::NotFound,
+            409 => {
+                let parsed: StaleDevicesResponse = parse_or_default(body);
+                ServiceError::Conflict {
+                    missing_devices: parsed.missing_devices,
+                    extra_devices: parsed.extra_devices,
+                }
             }
-            404 => Err(ServiceError::NotFound),
-            409 => Err(ServiceError::Conflict),
-            410 => Err(ServiceError::Gone),
-            413 | 429 => {
-                // Try to parse Retry-After header value from body (server may embed it)
-                let seconds = truncated.parse::<u64>().unwrap_or(60);
-                Err(ServiceError::RateLimited(Duration::from_secs(seconds)))
-            }
+            410 => ServiceError::Gone {
+                stale_devices: parse_or_default::<StaleSessionsResponse>(body).stale_devices,
+            },
+            413 | 429 => ServiceError::RateLimited { retry_after },
             423 => {
-                // Registration locked (PIN required)
-                let seconds = truncated.parse::<u64>().unwrap_or(3600);
-                Err(ServiceError::RegistrationLocked(Duration::from_secs(
-                    seconds,
-                )))
+                let parsed: RegistrationLockFailure = parse_or_default(body);
+                ServiceError::RegistrationLocked {
+                    time_remaining: parsed.time_remaining.map(Duration::from_millis),
+                    svr2_credentials: parsed.svr2_credentials,
+                }
             }
-            428 => Err(ServiceError::CaptchaRequired),
-            500..=599 => Err(ServiceError::ServerError(truncated.to_string())),
-            code => Err(ServiceError::Http(code, truncated.to_string())),
-        }
+            428 => {
+                let parsed: Challenge = parse_or_default(body);
+                ServiceError::ChallengeRequired {
+                    token: parsed.token,
+                    options: parsed.options,
+                }
+            }
+            500..=599 => ServiceError::ServerError(log_excerpt(body).to_string()),
+            code => ServiceError::Http(code, log_excerpt(body).to_string()),
+        })
     }
+}
+
+/// The `Retry-After` header in seconds, if present and numeric.
+pub(crate) fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+    headers
+        .get(reqwest::header::RETRY_AFTER)?
+        .to_str()
+        .ok()?
+        .trim()
+        .parse::<u64>()
+        .ok()
+        .map(Duration::from_secs)
+}
+
+/// The JSON `body` as `T`, or `T`'s default if it is not that.
+fn parse_or_default<T: DeserializeOwned + Default>(body: &str) -> T {
+    serde_json::from_str(body).unwrap_or_default()
+}
+
+/// The body of a 423: how long the lock lasts, and credentials to restore
+/// the PIN-protected data with.
+#[derive(Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct RegistrationLockFailure {
+    /// Milliseconds.
+    time_remaining: Option<u64>,
+    svr2_credentials: Option<crate::error::AuthCredentials>,
+}
+
+/// The body of a 428: a challenge to answer.
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+struct Challenge {
+    token: Option<String>,
+    options: Vec<String>,
 }
 
 /// At most the first 512 bytes of `body`, cut at a character boundary.
@@ -734,8 +813,9 @@ mod tests {
             let body = format!("{ascii}{}", text.repeat(300));
             assert_eq!(log_excerpt(&body), ascii);
             // An error status with that body is an error, not a panic.
-            let error = HttpClient::check_status(reqwest::StatusCode::INTERNAL_SERVER_ERROR, &body)
-                .unwrap_err();
+            let error =
+                HttpClient::check_status(reqwest::StatusCode::INTERNAL_SERVER_ERROR, None, &body)
+                    .unwrap_err();
             assert!(matches!(error, ServiceError::ServerError(ref b) if *b == ascii));
         }
         // Cyrillic throughout: two bytes each, so 512 is a boundary and 513 is not.

@@ -279,22 +279,9 @@ impl<'a> RegistrationApi<'a> {
             .await?;
 
         let status = resp.status();
+        let retry_after = crate::net::http::retry_after(resp.headers());
         let text = resp.text().await.unwrap_or_default();
-
-        if !status.is_success() {
-            match status.as_u16() {
-                401 | 403 => return Err(ServiceError::Authentication),
-                404 => return Err(ServiceError::NotFound),
-                409 => return Err(ServiceError::Conflict),
-                428 => return Err(ServiceError::CaptchaRequired),
-                429 => {
-                    return Err(ServiceError::RateLimited(std::time::Duration::from_secs(
-                        60,
-                    )));
-                }
-                code => return Err(ServiceError::Http(code, text)),
-            }
-        }
+        crate::net::http::HttpClient::check_status(status, retry_after, &text)?;
 
         serde_json::from_str(&text).map_err(ServiceError::Json)
     }

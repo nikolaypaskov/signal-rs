@@ -3749,7 +3749,7 @@ impl ManagerImpl {
                     debug!(%dest_uuid, "message sent successfully");
                     return Ok(used_sealed_sender);
                 }
-                Err(signal_rs_service::error::ServiceError::Conflict) if attempt < 2 => {
+                Err(signal_rs_service::error::ServiceError::Conflict { .. }) if attempt < 2 => {
                     // 409 Conflict: stale device list. Fetch fresh pre-key bundles.
                     warn!(%dest_uuid, attempt, "got 409 Conflict, refreshing devices");
                     let keys_api = KeysApi::new(&http);
@@ -3764,7 +3764,7 @@ impl ManagerImpl {
                     }
                     continue;
                 }
-                Err(signal_rs_service::error::ServiceError::Gone) if attempt < 2 => {
+                Err(signal_rs_service::error::ServiceError::Gone { .. }) if attempt < 2 => {
                     // 410 Gone: stale sessions. Delete sessions for all devices and retry.
                     warn!(%dest_uuid, attempt, "got 410 Gone (stale sessions), re-establishing");
                     for &device_id in &device_ids {

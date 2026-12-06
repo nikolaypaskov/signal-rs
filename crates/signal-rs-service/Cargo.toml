@@ -38,3 +38,4 @@ rustls-native-certs = { workspace = true }
 
 [dev-dependencies]
 signal-rs-fake-server = { workspace = true }
+tracing-subscriber = { workspace = true }
