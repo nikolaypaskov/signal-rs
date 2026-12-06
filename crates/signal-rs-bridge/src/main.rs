@@ -465,7 +465,7 @@ fn list_session_files(sessions_dir: &std::path::Path) -> Result<String> {
         .collect();
 
     // Sort by modification time, most recent first
-    entries.sort_by(|a, b| b.1.cmp(&a.1));
+    entries.sort_by_key(|e| std::cmp::Reverse(e.1));
 
     // Show the 10 most recent
     let mut output = String::from("Recent sessions:\n");
