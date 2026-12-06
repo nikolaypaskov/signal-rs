@@ -118,8 +118,7 @@ impl ProvisioningApi {
     ) -> Result<(String, ProvisioningCipher, SignalWebSocket)> {
         let cipher = ProvisioningCipher::new();
 
-        let url = config.ws_url("/v1/websocket/provisioning/");
-        let ws = SignalWebSocket::connect(&url, None).await?;
+        let ws = SignalWebSocket::connect(config, "/v1/websocket/provisioning/", None).await?;
 
         debug!("provisioning WebSocket connected, waiting for UUID...");
 

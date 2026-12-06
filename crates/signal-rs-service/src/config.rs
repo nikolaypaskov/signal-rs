@@ -63,6 +63,11 @@ pub struct ServiceConfig {
 
     /// The SVR2 enclave MREnclave hex strings (multiple for migration).
     pub svr2_mrenclaves: Vec<String>,
+
+    /// Certificate authorities (PEM) trusted next to Signal's own roots, for
+    /// a self-hosted or test server. `None` for Signal's service: its hosts
+    /// are checked against Signal's roots only, never the system's.
+    pub extra_root_certificates: Option<String>,
 }
 
 impl ServiceConfig {
@@ -100,6 +105,7 @@ impl ServiceConfig {
             zkgroup_server_public_params: Vec::new(),
             cdsi_mrenclave: CDSI_MRENCLAVE.to_string(),
             svr2_mrenclaves: vec![SVR2_MRENCLAVE.to_string()],
+            extra_root_certificates: None,
         }
     }
 
@@ -132,6 +138,7 @@ impl ServiceConfig {
             zkgroup_server_public_params: Vec::new(),
             cdsi_mrenclave: String::new(),
             svr2_mrenclaves: Vec::new(),
+            extra_root_certificates: None,
         }
     }
 

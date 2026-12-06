@@ -3,7 +3,8 @@
 //! It answers HTTP requests with canned responses, records every request it
 //! receives, and accepts WebSocket upgrades on which a test plays the server
 //! side of Signal's request/response framing (`WebSocketMessage`). It listens
-//! on `127.0.0.1` over plain HTTP; point a client's service, storage and CDN
+//! on `127.0.0.1`, over plain HTTP from [`FakeServer::start`] or over TLS
+//! from [`FakeServer::start_tls`]; point a client's service, storage and CDN
 //! URLs at [`FakeServer::url`].
 //!
 //! ```no_run
@@ -29,11 +30,15 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use prost::Message as _;
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use signal_rs_protos::{
     WebSocketMessage, WebSocketRequestMessage, WebSocketResponseMessage, web_socket_message,
 };
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
+use tokio_rustls::TlsAcceptor;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
@@ -43,6 +48,13 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 /// How long the helpers wait for something the client should do.
 const WAIT: Duration = Duration::from_secs(10);
+
+/// The certificate authority that signed [`FakeServer::start_tls`]'s
+/// certificate. Nothing real trusts it; its key was discarded.
+pub const TEST_CA_PEM: &str = include_str!("../certs/test-ca.pem");
+
+const SERVER_CERT_PEM: &str = include_str!("../certs/server.pem");
+const SERVER_KEY_PEM: &str = include_str!("../certs/server-key.pem");
 
 /// A canned HTTP response.
 #[derive(Debug, Clone)]
@@ -135,6 +147,7 @@ struct State {
     routes: Vec<Route>,
     requests: Vec<Request>,
     websocket_refusal: Option<Response>,
+    connections: usize,
 }
 
 /// A running fake server; it stops when dropped.
@@ -146,13 +159,24 @@ pub struct FakeServer {
 }
 
 impl FakeServer {
-    /// Start a server on a free local port.
+    /// Start a plain-HTTP server on a free local port.
     pub async fn start() -> Self {
+        Self::start_with(None).await
+    }
+
+    /// Start a TLS server on a free local port, with a certificate for
+    /// `127.0.0.1` signed by [`TEST_CA_PEM`].
+    pub async fn start_tls() -> Self {
+        Self::start_with(Some(tls_acceptor())).await
+    }
+
+    async fn start_with(tls: Option<TlsAcceptor>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
-        let url = format!("http://{}", listener.local_addr().expect("address"));
+        let scheme = if tls.is_some() { "https" } else { "http" };
+        let url = format!("{scheme}://{}", listener.local_addr().expect("address"));
         let state = Arc::new(Mutex::new(State::default()));
         let (socket_tx, socket_rx) = mpsc::unbounded_channel();
-        let task = tokio::spawn(serve(listener, Arc::clone(&state), socket_tx));
+        let task = tokio::spawn(serve(listener, Arc::clone(&state), socket_tx, tls));
         Self {
             url,
             state,
@@ -183,6 +207,11 @@ impl FakeServer {
     /// Every request received so far, in order, WebSocket upgrades included.
     pub fn requests(&self) -> Vec<Request> {
         self.state.lock().unwrap().requests.clone()
+    }
+
+    /// How many TCP connections clients have opened so far.
+    pub fn connections(&self) -> usize {
+        self.state.lock().unwrap().connections
     }
 
     /// Answer WebSocket upgrades with `response` instead of accepting them
@@ -216,25 +245,60 @@ impl Drop for FakeServer {
     }
 }
 
+fn tls_acceptor() -> TlsAcceptor {
+    let certs = CertificateDer::pem_slice_iter(SERVER_CERT_PEM.as_bytes())
+        .collect::<Result<Vec<_>, _>>()
+        .expect("test certificate");
+    let key = PrivateKeyDer::from_pem_slice(SERVER_KEY_PEM.as_bytes()).expect("test key");
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let mut config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("protocol versions")
+        .with_no_client_auth()
+        .with_single_cert(certs, key)
+        .expect("server certificate");
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    TlsAcceptor::from(Arc::new(config))
+}
+
 async fn serve(
     listener: TcpListener,
     state: Arc<Mutex<State>>,
     sockets: mpsc::UnboundedSender<FakeSocket>,
+    tls: Option<TlsAcceptor>,
 ) {
     loop {
         let Ok((stream, _)) = listener.accept().await else {
             continue;
         };
-        let (state, sockets) = (Arc::clone(&state), sockets.clone());
+        state.lock().unwrap().connections += 1;
+        let (state, sockets, tls) = (Arc::clone(&state), sockets.clone(), tls.clone());
         tokio::spawn(async move {
-            let service =
-                service_fn(move |request| handle(Arc::clone(&state), sockets.clone(), request));
-            let _ = http1::Builder::new()
-                .serve_connection(TokioIo::new(stream), service)
-                .with_upgrades()
-                .await;
+            match tls {
+                // A client that refuses the certificate ends here.
+                Some(acceptor) => {
+                    if let Ok(stream) = acceptor.accept(stream).await {
+                        serve_connection(stream, state, sockets).await;
+                    }
+                }
+                None => serve_connection(stream, state, sockets).await,
+            }
         });
     }
+}
+
+async fn serve_connection<S>(
+    stream: S,
+    state: Arc<Mutex<State>>,
+    sockets: mpsc::UnboundedSender<FakeSocket>,
+) where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let service = service_fn(move |request| handle(Arc::clone(&state), sockets.clone(), request));
+    let _ = http1::Builder::new()
+        .serve_connection(TokioIo::new(stream), service)
+        .with_upgrades()
+        .await;
 }
 
 async fn handle(

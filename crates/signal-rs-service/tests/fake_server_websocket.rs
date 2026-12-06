@@ -15,7 +15,7 @@ async fn requests_flow_both_ways() {
         service_url: server.url().to_owned(),
         ..ServiceConfig::production()
     };
-    let client = SignalWebSocket::connect(&config.ws_url("/v1/websocket/"), None)
+    let client = SignalWebSocket::connect(&config, "/v1/websocket/", None)
         .await
         .unwrap();
     let mut socket = server.accept_websocket().await;

@@ -426,10 +426,7 @@ impl ManagerImpl {
             password: Some(password),
             device_id,
         };
-        let http = signal_rs_service::net::http::HttpClient::new(
-            self.context.config.clone(),
-            Some(creds),
-        )?;
+        let http = self.context.service.http_with(creds)?;
         Ok((http, device_id))
     }
 
@@ -781,10 +778,7 @@ impl SignalManager for ManagerImpl {
             password: Some(password),
             device_id: DeviceId(device_id),
         };
-        let http = signal_rs_service::net::http::HttpClient::new(
-            self.context.config.clone(),
-            Some(creds),
-        )?;
+        let http = self.context.service.http_with(creds)?;
 
         let attrs = signal_rs_service::api::registration::AccountAttributes::with_registration_ids(
             reg_id, pni_reg_id,
@@ -1025,10 +1019,7 @@ impl SignalManager for ManagerImpl {
             password: Some(password.clone()),
             device_id: DeviceId::PRIMARY,
         };
-        let auth_http = signal_rs_service::net::http::HttpClient::new(
-            self.context.config.clone(),
-            Some(creds),
-        )?;
+        let auth_http = self.context.service.http_with(creds)?;
         let keys_api = KeysApi::new(&auth_http);
 
         let pre_keys = generate_pre_keys(1, PREKEY_BATCH_SIZE);
@@ -1160,10 +1151,7 @@ impl SignalManager for ManagerImpl {
             password: Some(password.clone()),
             device_id: DeviceId::PRIMARY,
         };
-        let http = signal_rs_service::net::http::HttpClient::new(
-            self.context.config.clone(),
-            Some(temp_creds),
-        )?;
+        let http = self.context.service.http_with(temp_creds)?;
 
         debug!("sending finish device link request to server");
         let link_response =
@@ -1291,10 +1279,7 @@ impl SignalManager for ManagerImpl {
                 password_len = password.len(),
                 "attempting authenticated request with linked device credentials"
             );
-            match signal_rs_service::net::http::HttpClient::new(
-                self.context.config.clone(),
-                Some(linked_creds),
-            ) {
+            match self.context.service.http_with(linked_creds) {
                 Ok(linked_http) => {
                     // Upload pre-keys so other devices can establish sessions
                     // with this newly-linked device (signal-cli does
@@ -1392,7 +1377,7 @@ impl SignalManager for ManagerImpl {
         remove_avatar: bool,
     ) -> Result<()> {
         info!("updating profile");
-        let http = self.build_http_client().await?;
+        let http = self.authenticated_http().await?;
         let profile_api = signal_rs_service::api::profile::ProfileApi::new(&http);
 
         // Delegate to ProfileHelper which handles proper AES-256-GCM encryption
@@ -1442,7 +1427,7 @@ impl SignalManager for ManagerImpl {
 
     async fn set_username(&self, username: &str) -> Result<()> {
         info!(username, "setting username");
-        let http = self.build_http_client().await?;
+        let http = self.authenticated_http().await?;
         let account_api = signal_rs_service::api::account::AccountApi::new(&http);
 
         // Parse the username and compute its hash using libsignal's algorithm.
@@ -1488,7 +1473,7 @@ impl SignalManager for ManagerImpl {
 
     async fn delete_username(&self) -> Result<()> {
         info!("deleting username");
-        let http = self.build_http_client().await?;
+        let http = self.authenticated_http().await?;
         let account_api = signal_rs_service::api::account::AccountApi::new(&http);
 
         account_api.delete_username().await?;
@@ -1520,10 +1505,7 @@ impl SignalManager for ManagerImpl {
             password: Some(password),
             device_id: DeviceId(device_id),
         };
-        let http = signal_rs_service::net::http::HttpClient::new(
-            self.context.config.clone(),
-            Some(creds),
-        )?;
+        let http = self.context.service.http_with(creds)?;
         let account_api = signal_rs_service::api::account::AccountApi::new(&http);
         let devices = account_api.get_devices().await?;
 
@@ -1559,10 +1541,7 @@ impl SignalManager for ManagerImpl {
             password: Some(password),
             device_id: DeviceId(self_device_id),
         };
-        let http = signal_rs_service::net::http::HttpClient::new(
-            self.context.config.clone(),
-            Some(creds),
-        )?;
+        let http = self.context.service.http_with(creds)?;
         let account_api = signal_rs_service::api::account::AccountApi::new(&http);
         account_api.remove_device(DeviceId(device_id)).await?;
         info!(device_id, "device removed");
@@ -1598,7 +1577,7 @@ impl SignalManager for ManagerImpl {
         // Upload attachments
         let mut attachment_infos = Vec::new();
         if !attachments.is_empty() {
-            let http = self.build_http_client().await?;
+            let http = self.authenticated_http().await?;
             let attachment_api = signal_rs_service::api::attachment::AttachmentApi::new(&http);
             let helper = crate::helpers::attachment::AttachmentHelper::new();
             for file_path in attachments {
@@ -1867,7 +1846,7 @@ impl SignalManager for ManagerImpl {
         // Upload attachments
         let mut attachment_pointers = Vec::new();
         if !attachments.is_empty() {
-            let http = self.build_http_client().await?;
+            let http = self.authenticated_http().await?;
             let attachment_api = signal_rs_service::api::attachment::AttachmentApi::new(&http);
             let helper = crate::helpers::attachment::AttachmentHelper::new();
             for file_path in attachments {
@@ -2379,7 +2358,7 @@ impl SignalManager for ManagerImpl {
         // Read the sticker pack data from the directory/file
         let data = tokio::task::block_in_place(|| std::fs::read(path))?;
 
-        let http = self.build_http_client().await?;
+        let http = self.authenticated_http().await?;
         let attachment_api = signal_rs_service::api::attachment::AttachmentApi::new(&http);
 
         // Get an upload form
@@ -3053,7 +3032,7 @@ impl SignalManager for ManagerImpl {
         captcha: Option<&str>,
     ) -> Result<()> {
         info!(new_number, "starting phone number change");
-        let http = self.build_http_client().await?;
+        let http = self.authenticated_http().await?;
         let account_api = signal_rs_service::api::account::AccountApi::new(&http);
 
         let transport = if voice { "voice" } else { "sms" };
@@ -3087,7 +3066,7 @@ impl SignalManager for ManagerImpl {
         pin: Option<&str>,
     ) -> Result<()> {
         info!(new_number, "finishing phone number change");
-        let http = self.build_http_client().await?;
+        let http = self.authenticated_http().await?;
         let account_api = signal_rs_service::api::account::AccountApi::new(&http);
 
         // Load PNI identity key to include in the request
@@ -3131,7 +3110,7 @@ impl SignalManager for ManagerImpl {
 
     async fn update_device_name(&self, _device_id: u32, name: &str) -> Result<()> {
         info!(name, "updating device name");
-        let http = self.build_http_client().await?;
+        let http = self.authenticated_http().await?;
         let account_api = signal_rs_service::api::account::AccountApi::new(&http);
 
         // Load identity key pair to derive encryption key
@@ -3179,7 +3158,7 @@ impl SignalManager for ManagerImpl {
 
     async fn submit_rate_limit_challenge(&self, challenge: &str, captcha: &str) -> Result<()> {
         info!("submitting rate limit challenge");
-        let http = self.build_http_client().await?;
+        let http = self.authenticated_http().await?;
         let account_api = signal_rs_service::api::account::AccountApi::new(&http);
 
         let request = signal_rs_service::api::account::SubmitRateLimitChallengeRequest {
@@ -3197,7 +3176,7 @@ impl SignalManager for ManagerImpl {
 
     async fn lookup_username(&self, username: &str) -> Result<Uuid> {
         info!(username, "looking up username");
-        let http = self.build_http_client().await?;
+        let http = self.authenticated_http().await?;
         let account_api = signal_rs_service::api::account::AccountApi::new(&http);
 
         // Parse the username and compute its hash
@@ -3216,7 +3195,7 @@ impl SignalManager for ManagerImpl {
 
     async fn set_phone_number_discoverability(&self, discoverable: bool) -> Result<()> {
         info!(discoverable, "setting phone number discoverability");
-        let http = self.build_http_client().await?;
+        let http = self.authenticated_http().await?;
         let account_api = signal_rs_service::api::account::AccountApi::new(&http);
 
         account_api
@@ -3373,7 +3352,7 @@ impl ManagerImpl {
     }
 
     /// Build an authenticated HTTP client from stored credentials.
-    async fn build_http_client(&self) -> Result<signal_rs_service::net::http::HttpClient> {
+    async fn authenticated_http(&self) -> Result<signal_rs_service::net::http::HttpClient> {
         let uuid = self.get_self_uuid().await?;
         let password = tokio::task::block_in_place(|| {
             self.context.store.get_kv_string(account_keys::PASSWORD)
@@ -3391,7 +3370,9 @@ impl ManagerImpl {
             password: Some(password),
             device_id: DeviceId(device_id),
         };
-        signal_rs_service::net::http::HttpClient::new(self.context.config.clone(), Some(creds))
+        self.context
+            .service
+            .http_with(creds)
             .map_err(ManagerError::Service)
     }
 
@@ -3495,7 +3476,7 @@ impl ManagerImpl {
         online: bool,
         urgent: bool,
     ) -> Result<bool> {
-        let http = self.build_http_client().await?;
+        let http = self.authenticated_http().await?;
         let message_api = signal_rs_service::api::message::MessageApi::new(&http);
 
         let service_id = ServiceId::aci(*dest_uuid);
@@ -4366,7 +4347,7 @@ impl ManagerImpl {
     /// each message via DELETE /v1/messages/uuid/{guid}.
     async fn receive_messages_http_fallback(&self, timeout_seconds: u64) -> Result<Vec<Message>> {
         debug!("falling back to HTTP message polling");
-        let http = self.build_http_client().await?;
+        let http = self.authenticated_http().await?;
         let message_api = signal_rs_service::api::message::MessageApi::new(&http);
 
         let response = tokio::time::timeout(

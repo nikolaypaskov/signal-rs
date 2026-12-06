@@ -4,8 +4,6 @@
 //! user-agent strings, and error handling.
 
 use bytes::Bytes;
-use rustls::pki_types::CertificateDer;
-use rustls::pki_types::pem::PemObject;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::time::Duration;
@@ -24,25 +22,10 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Timeout for the entire request (connect + send + receive response).
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Build a rustls root certificate store that trusts both Signal's root CA
-/// and the system's native certificates.
-fn build_root_cert_store() -> rustls::RootCertStore {
-    let mut roots = rustls::RootCertStore::empty();
-
-    // Add Signal's self-signed root CA.
-    for cert in CertificateDer::pem_slice_iter(super::websocket::SIGNAL_ROOT_CA_PEM).flatten() {
-        roots.add(cert).ok();
-    }
-
-    // Add system native certs.
-    for cert in rustls_native_certs::load_native_certs().certs {
-        roots.add(cert).ok();
-    }
-
-    roots
-}
-
 /// An HTTP client configured for the Signal service.
+///
+/// Cloning it, or [`HttpClient::with_credentials`], shares its connections.
+#[derive(Clone)]
 pub struct HttpClient {
     /// The underlying reqwest client.
     inner: reqwest::Client,
@@ -54,18 +37,17 @@ pub struct HttpClient {
 
 impl HttpClient {
     /// Create a new HTTP client for the given config and credentials.
+    ///
+    /// This opens a new connection pool; to share one, clone an existing
+    /// client or call [`HttpClient::with_credentials`] on it.
     pub fn new(config: ServiceConfig, credentials: Option<ServiceCredentials>) -> Result<Self> {
-        super::tls::install_crypto_provider();
-
-        let tls_config = rustls::ClientConfig::builder()
-            .with_root_certificates(build_root_cert_store())
-            .with_no_client_auth();
+        let tls_config = super::tls::client_config(&config)?;
 
         let inner = reqwest::Client::builder()
             .user_agent(USER_AGENT)
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)
-            .use_preconfigured_tls(tls_config)
+            .use_preconfigured_tls((*tls_config).clone())
             .build()
             .map_err(ServiceError::Network)?;
 
@@ -74,6 +56,15 @@ impl HttpClient {
             config,
             credentials,
         })
+    }
+
+    /// The same client (and connections) with other credentials.
+    pub fn with_credentials(&self, credentials: Option<ServiceCredentials>) -> Self {
+        Self {
+            inner: self.inner.clone(),
+            config: self.config.clone(),
+            credentials,
+        }
     }
 
     /// Return a reference to the service configuration.
@@ -750,7 +741,7 @@ impl HttpClient {
 }
 
 /// The `Retry-After` header in seconds, if present and numeric.
-pub(crate) fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
     headers
         .get(reqwest::header::RETRY_AFTER)?
         .to_str()
