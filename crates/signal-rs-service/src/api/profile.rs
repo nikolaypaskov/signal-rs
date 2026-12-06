@@ -15,6 +15,10 @@ use uuid::Uuid;
 use crate::error::Result;
 use crate::net::http::HttpClient;
 
+/// The largest profile avatar accepted, in bytes. Official clients upload
+/// compressed images of at most a few hundred kilobytes.
+pub const MAX_AVATAR_DOWNLOAD: u64 = 10 * 1024 * 1024;
+
 /// A Signal user profile as returned by the server.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -164,8 +168,7 @@ impl<'a> ProfileApi<'a> {
         let cdn_base = self.http.cdn_url(0);
         let url = format!("{cdn_base}/{avatar_path}");
         debug!(url = %url, "downloading profile avatar");
-        let bytes = self.http.get_unauthenticated(&url).await?;
-        Ok(bytes.to_vec())
+        self.http.download(&url, MAX_AVATAR_DOWNLOAD).await
     }
 }
 

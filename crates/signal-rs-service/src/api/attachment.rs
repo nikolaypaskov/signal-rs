@@ -39,6 +39,10 @@ pub struct AttachmentV3UploadForm {
     pub signed_upload_location: String,
 }
 
+/// The largest attachment download accepted, in bytes: Signal-Android's
+/// default receive limit (1.25 times its 100 MiB send limit).
+pub const MAX_ATTACHMENT_DOWNLOAD: u64 = 125 * 1024 * 1024;
+
 /// API client for attachment endpoints.
 pub struct AttachmentApi<'a> {
     /// The HTTP client.
@@ -103,8 +107,7 @@ impl<'a> AttachmentApi<'a> {
         let cdn_base = self.http.cdn_url(cdn_number);
         let url = format!("{cdn_base}/attachments/{key}");
         debug!(url = %url, "downloading attachment");
-        let bytes = self.http.get_unauthenticated(&url).await?;
-        Ok(bytes.to_vec())
+        self.http.download(&url, MAX_ATTACHMENT_DOWNLOAD).await
     }
 
     /// Download an attachment from a specific CDN path.
@@ -119,8 +122,7 @@ impl<'a> AttachmentApi<'a> {
             format!("{cdn_base}/{path}")
         };
         debug!(url = %url, "downloading attachment from path");
-        let bytes = self.http.get_unauthenticated(&url).await?;
-        Ok(bytes.to_vec())
+        self.http.download(&url, MAX_ATTACHMENT_DOWNLOAD).await
     }
 
     /// Upload a sticker pack to the CDN.

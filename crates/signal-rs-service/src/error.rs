@@ -29,8 +29,16 @@ impl fmt::Debug for AuthCredentials {
 #[derive(Debug, thiserror::Error)]
 pub enum ServiceError {
     /// A network-level error (DNS failure, connection refused, etc.).
+    /// Timeouts are [`ServiceError::Timeout`] instead.
     #[error("network error: {0}")]
-    Network(#[from] reqwest::Error),
+    Network(reqwest::Error),
+
+    /// A response was larger than the caller allows.
+    #[error("response larger than {limit} bytes")]
+    TooLarge {
+        /// The most the caller accepts, in bytes.
+        limit: u64,
+    },
 
     /// A WebSocket-level error.
     #[error("websocket error: {0}")]
@@ -124,6 +132,16 @@ pub enum ServiceError {
     /// JSON serialization/deserialization error.
     #[error("json error: {0}")]
     Json(#[from] serde_json::Error),
+}
+
+impl From<reqwest::Error> for ServiceError {
+    fn from(error: reqwest::Error) -> Self {
+        if error.is_timeout() {
+            ServiceError::Timeout
+        } else {
+            ServiceError::Network(error)
+        }
+    }
 }
 
 impl ServiceError {

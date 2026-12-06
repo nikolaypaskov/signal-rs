@@ -24,8 +24,9 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use futures::{SinkExt, StreamExt};
-use http_body_util::{BodyExt, Full};
-use hyper::body::Incoming;
+use http_body_util::combinators::UnsyncBoxBody;
+use http_body_util::{BodyExt, Full, StreamBody};
+use hyper::body::{Frame, Incoming};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
@@ -65,7 +66,24 @@ pub struct Response {
     pub headers: Vec<(String, String)>,
     /// The body.
     pub body: Vec<u8>,
+    /// When it is sent.
+    pub pacing: Pacing,
 }
+
+/// When the server sends a response: `delay` before the headers, then, if
+/// `chunks` is not zero, the body in that many parts with `interval` before
+/// each (chunked, with no `Content-Length`). The default sends it at once.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Pacing {
+    /// Wait before the headers.
+    pub delay: Duration,
+    /// Parts to send the body in; zero sends it whole.
+    pub chunks: usize,
+    /// Wait before each part.
+    pub interval: Duration,
+}
+
+type Body = UnsyncBoxBody<Bytes, Infallible>;
 
 impl Response {
     /// An empty response with this status.
@@ -74,6 +92,7 @@ impl Response {
             status,
             headers: Vec::new(),
             body: Vec::new(),
+            pacing: Pacing::default(),
         }
     }
 
@@ -106,6 +125,20 @@ impl Response {
     /// The same response with this body.
     pub fn with_body(mut self, body: Vec<u8>) -> Self {
         self.body = body;
+        self
+    }
+
+    /// The same response, its headers sent after `delay`.
+    pub fn delayed(mut self, delay: Duration) -> Self {
+        self.pacing.delay = delay;
+        self
+    }
+
+    /// The same response, its body sent in `chunks` parts with `interval`
+    /// before each.
+    pub fn sent_slowly(mut self, chunks: usize, interval: Duration) -> Self {
+        self.pacing.chunks = chunks;
+        self.pacing.interval = interval;
         self
     }
 }
@@ -305,7 +338,7 @@ async fn handle(
     state: Arc<Mutex<State>>,
     sockets: mpsc::UnboundedSender<FakeSocket>,
     mut request: hyper::Request<Incoming>,
-) -> Result<hyper::Response<Full<Bytes>>, Infallible> {
+) -> Result<hyper::Response<Body>, Infallible> {
     let is_upgrade = request
         .headers()
         .get("upgrade")
@@ -355,7 +388,7 @@ async fn handle(
             .header("Upgrade", "websocket")
             .header("Connection", "Upgrade")
             .header("Sec-WebSocket-Accept", key)
-            .body(Full::new(Bytes::new()))
+            .body(Full::new(Bytes::new()).boxed_unsync())
             .expect("response");
         return Ok(response);
     }
@@ -366,25 +399,47 @@ async fn handle(
         .await
         .map(|b| b.to_bytes().to_vec())
         .unwrap_or_default();
-    let mut state = state.lock().unwrap();
-    let response = state
-        .routes
-        .iter()
-        .find(|r| r.method == recorded.method && r.path == recorded.path)
-        .map(|r| r.response.clone())
-        .unwrap_or_else(|| Response::status(404));
-    state.requests.push(Request { body, ..recorded });
+    let response = {
+        let mut state = state.lock().unwrap();
+        let response = state
+            .routes
+            .iter()
+            .find(|r| r.method == recorded.method && r.path == recorded.path)
+            .map(|r| r.response.clone())
+            .unwrap_or_else(|| Response::status(404));
+        state.requests.push(Request { body, ..recorded });
+        response
+    };
+    if !response.pacing.delay.is_zero() {
+        tokio::time::sleep(response.pacing.delay).await;
+    }
     Ok(to_hyper(response))
 }
 
-fn to_hyper(response: Response) -> hyper::Response<Full<Bytes>> {
+fn to_hyper(response: Response) -> hyper::Response<Body> {
     let mut builder = hyper::Response::builder().status(response.status);
     for (name, value) in &response.headers {
         builder = builder.header(name, value);
     }
-    builder
-        .body(Full::new(Bytes::from(response.body)))
-        .expect("response")
+    let Pacing {
+        chunks, interval, ..
+    } = response.pacing;
+    let body = if chunks == 0 {
+        Full::new(Bytes::from(response.body)).boxed_unsync()
+    } else {
+        let body = Bytes::from(response.body);
+        let size = body.len().div_ceil(chunks).max(1);
+        let parts: Vec<Bytes> = (0..body.len())
+            .step_by(size)
+            .map(|start| body.slice(start..(start + size).min(body.len())))
+            .collect();
+        let stream = futures::stream::iter(parts).then(move |part| async move {
+            tokio::time::sleep(interval).await;
+            Ok::<_, Infallible>(Frame::data(part))
+        });
+        StreamBody::new(stream).boxed_unsync()
+    };
+    builder.body(body).expect("response")
 }
 
 /// The server side of one WebSocket connection.

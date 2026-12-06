@@ -16,19 +16,21 @@ use crate::error::{Result, ServiceError};
 /// User-Agent string mimicking an official Signal client to avoid server rejection.
 const USER_AGENT: &str = "Signal-Android/7.26.3 signal-rs/0.1.0";
 
-/// Timeout for establishing a TCP+TLS connection.
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Timeout for the entire request (connect + send + receive response).
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+/// The most of an error response's body that is read.
+const MAX_ERROR_BODY: u64 = 64 * 1024;
 
 /// An HTTP client configured for the Signal service.
 ///
 /// Cloning it, or [`HttpClient::with_credentials`], shares its connections.
 #[derive(Clone)]
 pub struct HttpClient {
-    /// The underlying reqwest client.
+    /// The client for API requests and downloads: connect and idle timeouts.
     inner: reqwest::Client,
+    /// The client for uploads. reqwest's idle timer runs from the start of
+    /// a request until the response arrives, so on `inner` an upload longer
+    /// than the idle timeout would fail; each upload gets a deadline from
+    /// its size instead ([`crate::config::Timeouts::upload_deadline`]).
+    upload: reqwest::Client,
     /// The service configuration (base URLs, etc.).
     config: ServiceConfig,
     /// The credentials used for authenticated requests.
@@ -42,17 +44,22 @@ impl HttpClient {
     /// client or call [`HttpClient::with_credentials`] on it.
     pub fn new(config: ServiceConfig, credentials: Option<ServiceCredentials>) -> Result<Self> {
         let tls_config = super::tls::client_config(&config)?;
-
-        let inner = reqwest::Client::builder()
-            .user_agent(USER_AGENT)
-            .connect_timeout(CONNECT_TIMEOUT)
-            .timeout(REQUEST_TIMEOUT)
-            .use_preconfigured_tls((*tls_config).clone())
+        let timeouts = config.timeouts;
+        let builder = || {
+            reqwest::Client::builder()
+                .user_agent(USER_AGENT)
+                .connect_timeout(timeouts.connect)
+                .use_preconfigured_tls((*tls_config).clone())
+        };
+        let inner = builder()
+            .read_timeout(timeouts.idle)
             .build()
             .map_err(ServiceError::Network)?;
+        let upload = builder().build().map_err(ServiceError::Network)?;
 
         Ok(Self {
             inner,
+            upload,
             config,
             credentials,
         })
@@ -62,6 +69,7 @@ impl HttpClient {
     pub fn with_credentials(&self, credentials: Option<ServiceCredentials>) -> Self {
         Self {
             inner: self.inner.clone(),
+            upload: self.upload.clone(),
             config: self.config.clone(),
             credentials,
         }
@@ -382,21 +390,62 @@ impl HttpClient {
         serde_json::from_str(&text).map_err(ServiceError::Json)
     }
 
-    /// GET without authentication, returning raw bytes. Useful for CDN downloads.
-    pub async fn get_unauthenticated(&self, url: &str) -> Result<Bytes> {
-        let resp = self.inner.get(url).send().await?;
-        let status = resp.status();
-        let retry_after = retry_after(resp.headers());
-        let body = resp.bytes().await?;
-        Self::check_status(status, retry_after, &String::from_utf8_lossy(&body))?;
+    /// Download `url` (no authentication) into memory; see
+    /// [`HttpClient::download_to`].
+    pub async fn download(&self, url: &str, max_len: u64) -> Result<Vec<u8>> {
+        let mut body = Vec::new();
+        self.download_to(url, max_len, &mut body).await?;
         Ok(body)
     }
 
-    /// PUT raw bytes to a URL with the given content type.
+    /// Download `url` (no authentication) into `out` as it arrives, failing
+    /// with [`ServiceError::TooLarge`] once the body passes `max_len` bytes
+    /// (before reading any of it if the server says so up front). There is
+    /// no limit on the total time, only the idle timeout. Returns the number
+    /// of bytes written.
+    pub async fn download_to<W>(&self, url: &str, max_len: u64, out: &mut W) -> Result<u64>
+    where
+        W: tokio::io::AsyncWrite + Unpin + ?Sized,
+    {
+        use tokio::io::AsyncWriteExt;
+
+        let mut resp = self.inner.get(url).send().await?;
+        let status = resp.status();
+        if !status.is_success() {
+            let retry_after = retry_after(resp.headers());
+            let body = read_capped(&mut resp, MAX_ERROR_BODY)
+                .await
+                .unwrap_or_default();
+            Self::check_status(status, retry_after, &String::from_utf8_lossy(&body))?;
+        }
+        if resp.content_length().is_some_and(|len| len > max_len) {
+            return Err(ServiceError::TooLarge { limit: max_len });
+        }
+        let mut written: u64 = 0;
+        while let Some(chunk) = resp.chunk().await? {
+            written += chunk.len() as u64;
+            if written > max_len {
+                return Err(ServiceError::TooLarge { limit: max_len });
+            }
+            out.write_all(&chunk)
+                .await
+                .map_err(|e| ServiceError::InvalidResponse(format!("writing download: {e}")))?;
+        }
+        out.flush()
+            .await
+            .map_err(|e| ServiceError::InvalidResponse(format!("writing download: {e}")))?;
+        Ok(written)
+    }
+
+    /// PUT raw bytes to a URL with the given content type. The upload may
+    /// take as long as [`crate::config::Timeouts::upload_deadline`] allows
+    /// for its size.
     pub async fn put_bytes(&self, url: &str, data: &[u8], content_type: &str) -> Result<()> {
+        let deadline = self.config.timeouts.upload_deadline(data.len() as u64);
         let resp = self
-            .inner
+            .upload
             .put(url)
+            .timeout(deadline)
             .header("Content-Type", content_type)
             .body(data.to_vec())
             .send()
@@ -738,6 +787,19 @@ impl HttpClient {
             code => ServiceError::Http(code, log_excerpt(body).to_string()),
         })
     }
+}
+
+/// At most `max` bytes of `resp`'s body.
+async fn read_capped(resp: &mut reqwest::Response, max: u64) -> Result<Vec<u8>> {
+    let mut body = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        let room = max.saturating_sub(body.len() as u64) as usize;
+        body.extend_from_slice(&chunk[..chunk.len().min(room)]);
+        if body.len() as u64 >= max {
+            break;
+        }
+    }
+    Ok(body)
 }
 
 /// The `Retry-After` header in seconds, if present and numeric.
