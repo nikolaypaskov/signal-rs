@@ -1,7 +1,7 @@
 //! Groups v2 operations.
 //!
-//! This module provides higher-level group operations that combine API calls
-//! with crypto. The actual API calls are in `crate::api::groups_v2`.
+//! This module holds the group cryptography: key derivation and encryption of
+//! group fields. The Groups v2 server API is not implemented yet.
 //!
 //! Key concepts:
 //! - **GroupMasterKey**: 32-byte master key for deriving all group secrets

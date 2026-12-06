@@ -2,7 +2,7 @@
 //!
 //! Used for sealed sender (unidentified delivery):
 //! - GET /v1/certificate/delivery -- get a sender certificate for unidentified sending
-//! - GET /v1/certificate/auth/group -- get group auth credentials (see groups_v2)
+//! - GET /v1/certificate/auth/group -- get group auth credentials
 
 use serde::Deserialize;
 use tracing::debug;
