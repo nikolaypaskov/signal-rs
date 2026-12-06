@@ -10,34 +10,32 @@ use prost::Message as ProstMessage;
 use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
-use signal_rs_protocol::{
-    IdentityKeyPair, generate_registration_id, generate_signed_pre_key,
-    generate_kyber_pre_key, generate_pre_keys, PREKEY_BATCH_SIZE,
-    WireSignalMessage, WirePreKeySignalMessage,
+use signal_rs_protocol::stores::{
+    IdentityKeyStore, KyberPreKeyStore, PreKeyStore, SessionStore, SignedPreKeyStore,
 };
-use signal_rs_protocol::stores::{IdentityKeyStore, KyberPreKeyStore, PreKeyStore, SessionStore, SignedPreKeyStore};
 use signal_rs_protocol::{DeviceId, ProtocolAddress, ServiceId, ServiceIdKind};
+use signal_rs_protocol::{
+    IdentityKeyPair, PREKEY_BATCH_SIZE, WirePreKeySignalMessage, WireSignalMessage,
+    generate_kyber_pre_key, generate_pre_keys, generate_registration_id, generate_signed_pre_key,
+};
 use signal_rs_service::api::keys::{
-    KeysApi, PreKeyUpload, PreKeyUploadItem, SignedPreKeyUploadItem,
-    KyberPreKeyUploadItem,
+    KeysApi, KyberPreKeyUploadItem, PreKeyUpload, PreKeyUploadItem, SignedPreKeyUploadItem,
 };
 use signal_rs_service::api::provisioning::{FinishDeviceLinkRequest, ProvisioningApi};
 use signal_rs_service::api::registration::{
-    AccountAttributes, RegistrationApi, RegistrationKyberPreKey,
-    RegistrationRequest, RegistrationSignedPreKey, VerificationTransport,
+    AccountAttributes, RegistrationApi, RegistrationKyberPreKey, RegistrationRequest,
+    RegistrationSignedPreKey, VerificationTransport,
 };
 use signal_rs_service::content::{
-    DataContent, MentionInfo, QuoteInfo, ReceiptContent, ReceiptType, SignalContent,
-    StoryContent, TypingAction, TypingContent, ReactionInfo,
+    DataContent, MentionInfo, QuoteInfo, ReactionInfo, ReceiptContent, ReceiptType, SignalContent,
+    StoryContent, TypingAction, TypingContent,
 };
 use signal_rs_service::credentials::ServiceCredentials;
 use signal_rs_store::database::account_keys;
 
 use crate::context::Context;
 use crate::error::{ManagerError, Result};
-use crate::types::{
-    Device, Group, Identity, Message, RecipientIdentifier, SendResult,
-};
+use crate::types::{Device, Group, Identity, Message, RecipientIdentifier, SendResult};
 
 // ---------------------------------------------------------------------------
 // SignalManager trait
@@ -62,9 +60,13 @@ pub trait SignalManager {
 
     // -- Profile ------------------------------------------------------------
     async fn update_profile(
-        &self, given_name: Option<&str>, family_name: Option<&str>,
-        about: Option<&str>, about_emoji: Option<&str>,
-        avatar_path: Option<&str>, remove_avatar: bool,
+        &self,
+        given_name: Option<&str>,
+        family_name: Option<&str>,
+        about: Option<&str>,
+        about_emoji: Option<&str>,
+        avatar_path: Option<&str>,
+        remove_avatar: bool,
     ) -> Result<()>;
     async fn get_username(&self) -> Result<Option<String>>;
     async fn set_username(&self, username: &str) -> Result<()>;
@@ -77,39 +79,64 @@ pub trait SignalManager {
 
     // -- Messages -----------------------------------------------------------
     async fn send_message(
-        &self, recipients: &[RecipientIdentifier], message: &str,
-        attachments: &[String], quote_timestamp: Option<u64>,
+        &self,
+        recipients: &[RecipientIdentifier],
+        message: &str,
+        attachments: &[String],
+        quote_timestamp: Option<u64>,
         mentions: &[(Uuid, u32, u32)],
     ) -> Result<SendResult>;
     async fn send_edit_message(
-        &self, recipients: &[RecipientIdentifier], target_timestamp: u64,
-        new_text: &str, attachments: &[String], mentions: &[(Uuid, u32, u32)],
+        &self,
+        recipients: &[RecipientIdentifier],
+        target_timestamp: u64,
+        new_text: &str,
+        attachments: &[String],
+        mentions: &[(Uuid, u32, u32)],
     ) -> Result<SendResult>;
     async fn send_remote_delete(
-        &self, recipients: &[RecipientIdentifier], target_timestamp: u64,
+        &self,
+        recipients: &[RecipientIdentifier],
+        target_timestamp: u64,
     ) -> Result<SendResult>;
     async fn send_typing(&self, recipient: &RecipientIdentifier, is_stop: bool) -> Result<()>;
     async fn send_read_receipt(
-        &self, sender: &RecipientIdentifier, timestamps: &[u64],
+        &self,
+        sender: &RecipientIdentifier,
+        timestamps: &[u64],
     ) -> Result<()>;
     async fn send_viewed_receipt(
-        &self, sender: &RecipientIdentifier, timestamps: &[u64],
+        &self,
+        sender: &RecipientIdentifier,
+        timestamps: &[u64],
     ) -> Result<()>;
     async fn send_reaction(
-        &self, recipients: &[RecipientIdentifier], emoji: &str,
-        target_author: &RecipientIdentifier, target_timestamp: u64, is_remove: bool,
+        &self,
+        recipients: &[RecipientIdentifier],
+        emoji: &str,
+        target_author: &RecipientIdentifier,
+        target_timestamp: u64,
+        is_remove: bool,
     ) -> Result<SendResult>;
 
     // -- Groups -------------------------------------------------------------
     async fn get_groups(&self) -> Result<Vec<Group>>;
     async fn create_group(
-        &self, name: &str, members: &[RecipientIdentifier], avatar_path: Option<&str>,
+        &self,
+        name: &str,
+        members: &[RecipientIdentifier],
+        avatar_path: Option<&str>,
     ) -> Result<Group>;
     #[allow(clippy::too_many_arguments)]
     async fn update_group(
-        &self, group_id: &str, name: Option<&str>, description: Option<&str>,
-        avatar_path: Option<&str>, add_members: &[RecipientIdentifier],
-        remove_members: &[RecipientIdentifier], add_admins: &[RecipientIdentifier],
+        &self,
+        group_id: &str,
+        name: Option<&str>,
+        description: Option<&str>,
+        avatar_path: Option<&str>,
+        add_members: &[RecipientIdentifier],
+        remove_members: &[RecipientIdentifier],
+        add_admins: &[RecipientIdentifier],
         remove_admins: &[RecipientIdentifier],
     ) -> Result<Group>;
     async fn join_group(&self, invite_link: &str) -> Result<Group>;
@@ -119,14 +146,21 @@ pub trait SignalManager {
     // -- Contacts -----------------------------------------------------------
     async fn get_recipients(&self) -> Result<Vec<RecipientInfo>>;
     async fn set_contact_name(
-        &self, recipient: &RecipientIdentifier, given_name: &str, family_name: Option<&str>,
+        &self,
+        recipient: &RecipientIdentifier,
+        given_name: &str,
+        family_name: Option<&str>,
     ) -> Result<()>;
     async fn set_contacts_blocked(
-        &self, recipients: &[RecipientIdentifier], blocked: bool,
+        &self,
+        recipients: &[RecipientIdentifier],
+        blocked: bool,
     ) -> Result<()>;
     async fn set_groups_blocked(&self, group_ids: &[String], blocked: bool) -> Result<()>;
     async fn set_expiration_timer(
-        &self, recipient: &RecipientIdentifier, seconds: u32,
+        &self,
+        recipient: &RecipientIdentifier,
+        seconds: u32,
     ) -> Result<()>;
 
     // -- Stickers -----------------------------------------------------------
@@ -144,42 +178,59 @@ pub trait SignalManager {
     // -- Identity / Trust ---------------------------------------------------
     async fn get_identities(&self) -> Result<Vec<Identity>>;
     async fn trust_identity_verified(
-        &self, recipient: &RecipientIdentifier, safety_number: &str,
+        &self,
+        recipient: &RecipientIdentifier,
+        safety_number: &str,
     ) -> Result<()>;
     async fn trust_identity_all_keys(&self, recipient: &RecipientIdentifier) -> Result<()>;
 
     // -- Polls --------------------------------------------------------------
     async fn send_poll_create(
-        &self, recipients: &[RecipientIdentifier], question: &str,
-        options: &[String], multi_select: bool,
+        &self,
+        recipients: &[RecipientIdentifier],
+        question: &str,
+        options: &[String],
+        multi_select: bool,
     ) -> Result<SendResult>;
     async fn send_poll_vote(
-        &self, recipients: &[RecipientIdentifier], poll_id: u64, option_indices: &[u32],
+        &self,
+        recipients: &[RecipientIdentifier],
+        poll_id: u64,
+        option_indices: &[u32],
     ) -> Result<SendResult>;
     async fn send_poll_terminate(
-        &self, recipients: &[RecipientIdentifier], poll_id: u64,
+        &self,
+        recipients: &[RecipientIdentifier],
+        poll_id: u64,
     ) -> Result<SendResult>;
 
     // -- Payments -----------------------------------------------------------
     async fn send_payment_notification(
-        &self, recipient: &RecipientIdentifier, receipt: &str, note: Option<&str>,
+        &self,
+        recipient: &RecipientIdentifier,
+        receipt: &str,
+        note: Option<&str>,
     ) -> Result<SendResult>;
 
     // -- Number change ------------------------------------------------------
     async fn start_change_number(
-        &self, new_number: &str, voice: bool, captcha: Option<&str>,
+        &self,
+        new_number: &str,
+        voice: bool,
+        captcha: Option<&str>,
     ) -> Result<()>;
     async fn finish_change_number(
-        &self, new_number: &str, code: &str, pin: Option<&str>,
+        &self,
+        new_number: &str,
+        code: &str,
+        pin: Option<&str>,
     ) -> Result<()>;
 
     // -- Device management --------------------------------------------------
     async fn update_device_name(&self, device_id: u32, name: &str) -> Result<()>;
 
     // -- Rate limit ---------------------------------------------------------
-    async fn submit_rate_limit_challenge(
-        &self, challenge: &str, captcha: &str,
-    ) -> Result<()>;
+    async fn submit_rate_limit_challenge(&self, challenge: &str, captcha: &str) -> Result<()>;
 
     // -- Username lookup ----------------------------------------------------
     async fn lookup_username(&self, username: &str) -> Result<Uuid>;
@@ -189,12 +240,18 @@ pub trait SignalManager {
 
     // -- Stories ------------------------------------------------------------
     async fn send_story(
-        &self, body: Option<&str>, attachment_path: Option<&str>, allow_replies: bool,
+        &self,
+        body: Option<&str>,
+        attachment_path: Option<&str>,
+        allow_replies: bool,
     ) -> Result<()>;
 
     // -- Message requests ---------------------------------------------------
     async fn send_message_request_response(
-        &self, thread_aci: Option<&str>, group_id: Option<&str>, response_type: i32,
+        &self,
+        thread_aci: Option<&str>,
+        group_id: Option<&str>,
+        response_type: i32,
     ) -> Result<()>;
 }
 
@@ -215,7 +272,11 @@ impl std::fmt::Display for AccountConfiguration {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         writeln!(f, "read_receipts: {}", self.read_receipts)?;
         writeln!(f, "typing_indicators: {}", self.typing_indicators)?;
-        writeln!(f, "unidentified_delivery_indicators: {}", self.unidentified_delivery_indicators)?;
+        writeln!(
+            f,
+            "unidentified_delivery_indicators: {}",
+            self.unidentified_delivery_indicators
+        )?;
         write!(f, "link_previews: {}", self.link_previews)
     }
 }
@@ -287,9 +348,7 @@ fn build_reg_signed_pre_key(
 }
 
 /// Build registration Kyber pre-key structure from protocol type.
-fn build_reg_kyber_pre_key(
-    kpk: &signal_rs_protocol::KyberPreKeyRecord,
-) -> RegistrationKyberPreKey {
+fn build_reg_kyber_pre_key(kpk: &signal_rs_protocol::KyberPreKeyRecord) -> RegistrationKyberPreKey {
     RegistrationKyberPreKey {
         key_id: kpk.id.0,
         // Kyber public key is the first 1569 bytes (1 type byte + 1568 key bytes)
@@ -456,22 +515,14 @@ impl ManagerImpl {
                 .unwrap_or_else(|| "true".to_string())
                     != "false";
 
-                if send_receipts
-                    && let Ok(sender_uuid) = Uuid::parse_str(effective_source)
-                {
+                if send_receipts && let Ok(sender_uuid) = Uuid::parse_str(effective_source) {
                     let receipt_content = SignalContent::Receipt(ReceiptContent {
                         receipt_type: ReceiptType::Delivery,
                         timestamps: vec![timestamp],
                     });
                     let receipt_ts = self.current_timestamp_millis();
                     if let Err(e) = self
-                        .encrypt_and_send(
-                            &sender_uuid,
-                            &receipt_content,
-                            receipt_ts,
-                            false,
-                            false,
-                        )
+                        .encrypt_and_send(&sender_uuid, &receipt_content, receipt_ts, false, false)
                         .await
                     {
                         debug!(
@@ -505,10 +556,7 @@ impl ManagerImpl {
     /// 4. synthetic_iv = HMAC-SHA256(auth_key, plaintext)[..16]
     /// 5. ciphertext = AES-256-CTR(cipher_key, IV=synthetic_iv, plaintext)
     /// 6. Encode as DeviceName protobuf, then base64
-    fn encrypt_device_name(
-        name: &str,
-        identity: &IdentityKeyPair,
-    ) -> Result<String> {
+    fn encrypt_device_name(name: &str, identity: &IdentityKeyPair) -> Result<String> {
         use aes::cipher::{KeyIvInit, StreamCipher};
         use hmac::{Hmac, Mac};
         use prost::Message;
@@ -518,8 +566,10 @@ impl ManagerImpl {
 
         // The identity public key has a 0x05 prefix; strip it for X25519 ECDH
         let identity_pub_bytes = identity.public_key().public_key_bytes();
-        let identity_x25519_pub = PublicKey::from(<[u8; 32]>::try_from(identity_pub_bytes)
-            .map_err(|_| ManagerError::Other("identity key wrong length".into()))?);
+        let identity_x25519_pub = PublicKey::from(
+            <[u8; 32]>::try_from(identity_pub_bytes)
+                .map_err(|_| ManagerError::Other("identity key wrong length".into()))?,
+        );
 
         // Generate ephemeral X25519 key pair
         let ephemeral_secret = EphemeralSecret::random_from_rng(rand::thread_rng());
@@ -572,7 +622,8 @@ impl ManagerImpl {
         };
 
         let mut buf = Vec::new();
-        device_name_proto.encode(&mut buf)
+        device_name_proto
+            .encode(&mut buf)
             .map_err(|e| ManagerError::Other(format!("protobuf encode failed: {e}")))?;
 
         Ok(b64(&buf))
@@ -594,8 +645,7 @@ impl SignalManager for ManagerImpl {
             self.context.store.get_kv_string(account_keys::ACI_UUID)
         })?;
         let uuid_str = uuid_str.ok_or(ManagerError::NotRegistered)?;
-        Uuid::parse_str(&uuid_str)
-            .map_err(|e| ManagerError::Other(format!("invalid UUID: {e}")))
+        Uuid::parse_str(&uuid_str).map_err(|e| ManagerError::Other(format!("invalid UUID: {e}")))
     }
 
     async fn update_account_attributes(&self) -> Result<()> {
@@ -608,17 +658,24 @@ impl SignalManager for ManagerImpl {
         let uuid = self.get_self_uuid().await?;
         let device_id_str = tokio::task::block_in_place(|| {
             self.context.store.get_kv_string(account_keys::DEVICE_ID)
-        })?.unwrap_or_else(|| "1".to_string());
+        })?
+        .unwrap_or_else(|| "1".to_string());
         let device_id: u32 = device_id_str.parse().unwrap_or(1);
 
         let reg_id_str = tokio::task::block_in_place(|| {
-            self.context.store.get_kv_string(account_keys::REGISTRATION_ID)
-        })?.unwrap_or_else(|| "0".to_string());
+            self.context
+                .store
+                .get_kv_string(account_keys::REGISTRATION_ID)
+        })?
+        .unwrap_or_else(|| "0".to_string());
         let reg_id: u32 = reg_id_str.parse().unwrap_or(0);
 
         let pni_reg_id_str = tokio::task::block_in_place(|| {
-            self.context.store.get_kv_string(account_keys::PNI_REGISTRATION_ID)
-        })?.unwrap_or_else(|| "0".to_string());
+            self.context
+                .store
+                .get_kv_string(account_keys::PNI_REGISTRATION_ID)
+        })?
+        .unwrap_or_else(|| "0".to_string());
         let pni_reg_id: u32 = pni_reg_id_str.parse().unwrap_or(0);
 
         let creds = ServiceCredentials {
@@ -632,7 +689,9 @@ impl SignalManager for ManagerImpl {
             Some(creds),
         )?;
 
-        let attrs = signal_rs_service::api::registration::AccountAttributes::with_registration_ids(reg_id, pni_reg_id);
+        let attrs = signal_rs_service::api::registration::AccountAttributes::with_registration_ids(
+            reg_id, pni_reg_id,
+        );
         let account_api = signal_rs_service::api::account::AccountApi::new(&http);
         account_api.update_attributes(&attrs).await?;
         info!("account attributes updated");
@@ -643,19 +702,29 @@ impl SignalManager for ManagerImpl {
         debug!("loading account configuration");
         let read_receipts = tokio::task::block_in_place(|| {
             self.context.store.get_kv_string("config.read_receipts")
-        })?.unwrap_or_else(|| "true".to_string()) == "true";
+        })?
+        .unwrap_or_else(|| "true".to_string())
+            == "true";
 
         let typing_indicators = tokio::task::block_in_place(|| {
             self.context.store.get_kv_string("config.typing_indicators")
-        })?.unwrap_or_else(|| "true".to_string()) == "true";
+        })?
+        .unwrap_or_else(|| "true".to_string())
+            == "true";
 
         let unidentified_delivery_indicators = tokio::task::block_in_place(|| {
-            self.context.store.get_kv_string("config.unidentified_delivery_indicators")
-        })?.unwrap_or_else(|| "false".to_string()) == "true";
+            self.context
+                .store
+                .get_kv_string("config.unidentified_delivery_indicators")
+        })?
+        .unwrap_or_else(|| "false".to_string())
+            == "true";
 
         let link_previews = tokio::task::block_in_place(|| {
             self.context.store.get_kv_string("config.link_previews")
-        })?.unwrap_or_else(|| "true".to_string()) == "true";
+        })?
+        .unwrap_or_else(|| "true".to_string())
+            == "true";
 
         Ok(AccountConfiguration {
             read_receipts,
@@ -668,10 +737,20 @@ impl SignalManager for ManagerImpl {
     async fn update_configuration(&self, config: AccountConfiguration) -> Result<()> {
         info!("updating account configuration");
         tokio::task::block_in_place(|| {
-            self.context.store.set_kv_string("config.read_receipts", &config.read_receipts.to_string())?;
-            self.context.store.set_kv_string("config.typing_indicators", &config.typing_indicators.to_string())?;
-            self.context.store.set_kv_string("config.unidentified_delivery_indicators", &config.unidentified_delivery_indicators.to_string())?;
-            self.context.store.set_kv_string("config.link_previews", &config.link_previews.to_string())?;
+            self.context
+                .store
+                .set_kv_string("config.read_receipts", &config.read_receipts.to_string())?;
+            self.context.store.set_kv_string(
+                "config.typing_indicators",
+                &config.typing_indicators.to_string(),
+            )?;
+            self.context.store.set_kv_string(
+                "config.unidentified_delivery_indicators",
+                &config.unidentified_delivery_indicators.to_string(),
+            )?;
+            self.context
+                .store
+                .set_kv_string("config.link_previews", &config.link_previews.to_string())?;
             Ok::<_, ManagerError>(())
         })?;
         Ok(())
@@ -691,12 +770,25 @@ impl SignalManager for ManagerImpl {
 
         // Persist generated keys
         tokio::task::block_in_place(|| {
-            self.context.store.set_kv_string(account_keys::PHONE_NUMBER, number)?;
-            self.context.store.set_kv_blob(account_keys::IDENTITY_KEY_PAIR, &aci_identity.serialize())?;
-            self.context.store.set_kv_blob(account_keys::PNI_IDENTITY_KEY_PAIR, &pni_identity.serialize())?;
-            self.context.store.set_kv_string(account_keys::REGISTRATION_ID, &aci_reg_id.to_string())?;
-            self.context.store.set_kv_string(account_keys::PNI_REGISTRATION_ID, &pni_reg_id.to_string())?;
-            self.context.store.set_kv_string(account_keys::PASSWORD, &password)?;
+            self.context
+                .store
+                .set_kv_string(account_keys::PHONE_NUMBER, number)?;
+            self.context
+                .store
+                .set_kv_blob(account_keys::IDENTITY_KEY_PAIR, &aci_identity.serialize())?;
+            self.context.store.set_kv_blob(
+                account_keys::PNI_IDENTITY_KEY_PAIR,
+                &pni_identity.serialize(),
+            )?;
+            self.context
+                .store
+                .set_kv_string(account_keys::REGISTRATION_ID, &aci_reg_id.to_string())?;
+            self.context
+                .store
+                .set_kv_string(account_keys::PNI_REGISTRATION_ID, &pni_reg_id.to_string())?;
+            self.context
+                .store
+                .set_kv_string(account_keys::PASSWORD, &password)?;
             Ok::<_, ManagerError>(())
         })?;
 
@@ -709,7 +801,9 @@ impl SignalManager for ManagerImpl {
 
         // Store session ID for verify step
         tokio::task::block_in_place(|| {
-            self.context.store.set_kv_string(account_keys::VERIFICATION_SESSION_ID, &session.id)
+            self.context
+                .store
+                .set_kv_string(account_keys::VERIFICATION_SESSION_ID, &session.id)
         })?;
 
         // Request verification code
@@ -719,7 +813,9 @@ impl SignalManager for ManagerImpl {
             VerificationTransport::Sms
         };
 
-        reg_api.request_verification_code(&session.id, transport).await?;
+        reg_api
+            .request_verification_code(&session.id, transport)
+            .await?;
         info!("verification code requested");
 
         Ok(())
@@ -729,27 +825,56 @@ impl SignalManager for ManagerImpl {
         info!("verifying registration code");
 
         // Load stored state
-        let (session_id, aci_identity_bytes, pni_identity_bytes, aci_reg_id_str, pni_reg_id_str, password) = tokio::task::block_in_place(|| {
-            let session_id = self.context.store.get_kv_string(account_keys::VERIFICATION_SESSION_ID)?
-                .ok_or(ManagerError::Other("no verification session found - run register first".into()))?;
-            let aci_bytes = self.context.store.get_kv_blob(account_keys::IDENTITY_KEY_PAIR)?
+        let (
+            session_id,
+            aci_identity_bytes,
+            pni_identity_bytes,
+            aci_reg_id_str,
+            pni_reg_id_str,
+            password,
+        ) = tokio::task::block_in_place(|| {
+            let session_id = self
+                .context
+                .store
+                .get_kv_string(account_keys::VERIFICATION_SESSION_ID)?
+                .ok_or(ManagerError::Other(
+                    "no verification session found - run register first".into(),
+                ))?;
+            let aci_bytes = self
+                .context
+                .store
+                .get_kv_blob(account_keys::IDENTITY_KEY_PAIR)?
                 .ok_or(ManagerError::Other("no ACI identity key pair".into()))?;
-            let pni_bytes = self.context.store.get_kv_blob(account_keys::PNI_IDENTITY_KEY_PAIR)?
+            let pni_bytes = self
+                .context
+                .store
+                .get_kv_blob(account_keys::PNI_IDENTITY_KEY_PAIR)?
                 .ok_or(ManagerError::Other("no PNI identity key pair".into()))?;
-            let aci_reg = self.context.store.get_kv_string(account_keys::REGISTRATION_ID)?
+            let aci_reg = self
+                .context
+                .store
+                .get_kv_string(account_keys::REGISTRATION_ID)?
                 .ok_or(ManagerError::Other("no ACI registration ID".into()))?;
-            let pni_reg = self.context.store.get_kv_string(account_keys::PNI_REGISTRATION_ID)?
+            let pni_reg = self
+                .context
+                .store
+                .get_kv_string(account_keys::PNI_REGISTRATION_ID)?
                 .ok_or(ManagerError::Other("no PNI registration ID".into()))?;
-            let password = self.context.store.get_kv_string(account_keys::PASSWORD)?
+            let password = self
+                .context
+                .store
+                .get_kv_string(account_keys::PASSWORD)?
                 .ok_or(ManagerError::Other("no password".into()))?;
             Ok::<_, ManagerError>((session_id, aci_bytes, pni_bytes, aci_reg, pni_reg, password))
         })?;
 
         let aci_identity = IdentityKeyPair::from_bytes(&aci_identity_bytes)?;
         let pni_identity = IdentityKeyPair::from_bytes(&pni_identity_bytes)?;
-        let aci_reg_id: u32 = aci_reg_id_str.parse()
+        let aci_reg_id: u32 = aci_reg_id_str
+            .parse()
             .map_err(|_| ManagerError::Other("invalid ACI registration ID".into()))?;
-        let pni_reg_id: u32 = pni_reg_id_str.parse()
+        let pni_reg_id: u32 = pni_reg_id_str
+            .parse()
             .map_err(|_| ManagerError::Other("invalid PNI registration ID".into()))?;
 
         // Submit verification code
@@ -783,23 +908,43 @@ impl SignalManager for ManagerImpl {
         // Persist account info and save generated pre-keys locally so they
         // can be found when decrypting incoming pre-key messages.
         tokio::task::block_in_place(|| {
-            self.context.store.set_kv_string(account_keys::ACI_UUID, &account.uuid.to_string())?;
-            self.context.store.set_kv_string(account_keys::PNI_UUID, &account.pni.to_string())?;
-            self.context.store.set_kv_string(account_keys::DEVICE_ID, "1")?;
-            self.context.store.set_kv_string(account_keys::IS_PRIMARY_DEVICE, "true")?;
-            self.context.store.set_kv_string(account_keys::REGISTERED, "true")?;
-            self.context.store.delete_kv(account_keys::VERIFICATION_SESSION_ID)?;
+            self.context
+                .store
+                .set_kv_string(account_keys::ACI_UUID, &account.uuid.to_string())?;
+            self.context
+                .store
+                .set_kv_string(account_keys::PNI_UUID, &account.pni.to_string())?;
+            self.context
+                .store
+                .set_kv_string(account_keys::DEVICE_ID, "1")?;
+            self.context
+                .store
+                .set_kv_string(account_keys::IS_PRIMARY_DEVICE, "true")?;
+            self.context
+                .store
+                .set_kv_string(account_keys::REGISTERED, "true")?;
+            self.context
+                .store
+                .delete_kv(account_keys::VERIFICATION_SESSION_ID)?;
 
             // Save the pre-keys we generated above to the local store.
-            self.context.store.save_signed_pre_key(aci_signed_pre_key.id, &aci_signed_pre_key)
+            self.context
+                .store
+                .save_signed_pre_key(aci_signed_pre_key.id, &aci_signed_pre_key)
                 .map_err(|e| ManagerError::Other(format!("failed to save signed pre-key: {e}")))?;
-            self.context.store.save_kyber_pre_key(aci_kyber_pre_key.id, &aci_kyber_pre_key)
+            self.context
+                .store
+                .save_kyber_pre_key(aci_kyber_pre_key.id, &aci_kyber_pre_key)
                 .map_err(|e| ManagerError::Other(format!("failed to save kyber pre-key: {e}")))?;
 
             // Set the next-ID counters so subsequent generate_and_upload_pre_keys
             // calls don't collide with ID 1.
-            self.context.store.set_kv_string("next_signed_pre_key_id", "2")?;
-            self.context.store.set_kv_string("next_kyber_pre_key_id", "2")?;
+            self.context
+                .store
+                .set_kv_string("next_signed_pre_key_id", "2")?;
+            self.context
+                .store
+                .set_kv_string("next_kyber_pre_key_id", "2")?;
 
             Ok::<_, ManagerError>(())
         })?;
@@ -823,18 +968,25 @@ impl SignalManager for ManagerImpl {
         // incoming pre-key message decryption.
         tokio::task::block_in_place(|| {
             for pk in &pre_keys {
-                self.context.store.save_pre_key(pk.id, pk)
+                self.context
+                    .store
+                    .save_pre_key(pk.id, pk)
                     .map_err(|e| ManagerError::Other(format!("failed to save pre-key: {e}")))?;
             }
-            self.context.store.set_kv_string("next_pre_key_id", &(1 + PREKEY_BATCH_SIZE).to_string())?;
+            self.context
+                .store
+                .set_kv_string("next_pre_key_id", &(1 + PREKEY_BATCH_SIZE).to_string())?;
             Ok::<_, ManagerError>(())
         })?;
 
         let upload = PreKeyUpload {
-            pre_keys: pre_keys.iter().map(|pk| PreKeyUploadItem {
-                key_id: pk.id.0,
-                public_key: b64(&pk.public_key),
-            }).collect(),
+            pre_keys: pre_keys
+                .iter()
+                .map(|pk| PreKeyUploadItem {
+                    key_id: pk.id.0,
+                    public_key: b64(&pk.public_key),
+                })
+                .collect(),
             signed_pre_key: SignedPreKeyUploadItem {
                 key_id: aci_signed_pre_key.id.0,
                 public_key: b64(&aci_signed_pre_key.public_key),
@@ -842,7 +994,8 @@ impl SignalManager for ManagerImpl {
             },
             last_resort_kyber_pre_key: Some(KyberPreKeyUploadItem {
                 key_id: aci_kyber_pre_key.id.0,
-                public_key: b64(&aci_kyber_pre_key.key_pair_serialized[..1569.min(aci_kyber_pre_key.key_pair_serialized.len())]),
+                public_key: b64(&aci_kyber_pre_key.key_pair_serialized
+                    [..1569.min(aci_kyber_pre_key.key_pair_serialized.len())]),
                 signature: b64(&aci_kyber_pre_key.signature),
             }),
             kyber_pre_keys: Vec::new(),
@@ -880,7 +1033,9 @@ impl SignalManager for ManagerImpl {
         let phone_number = provision.number.clone().unwrap_or_default();
         let aci = provision.aci.clone().unwrap_or_default();
         let _pni = provision.pni.clone().unwrap_or_default();
-        let provisioning_code = provision.provisioning_code.clone()
+        let provisioning_code = provision
+            .provisioning_code
+            .clone()
             .ok_or_else(|| ManagerError::Other("no provisioning code received".into()))?;
 
         // Reconstruct identity keys from provision message
@@ -942,13 +1097,14 @@ impl SignalManager for ManagerImpl {
         )?;
 
         debug!("sending finish device link request to server");
-        let link_response = match ProvisioningApi::finish_device_linking(&http, &finish_request).await {
-            Ok(resp) => resp,
-            Err(e) => {
-                error!("finish_device_linking failed: {e:?}");
-                return Err(e.into());
-            }
-        };
+        let link_response =
+            match ProvisioningApi::finish_device_linking(&http, &finish_request).await {
+                Ok(resp) => resp,
+                Err(e) => {
+                    error!("finish_device_linking failed: {e:?}");
+                    return Err(e.into());
+                }
+            };
         info!(
             device_id = link_response.device_id,
             aci = %link_response.uuid,
@@ -958,21 +1114,50 @@ impl SignalManager for ManagerImpl {
 
         // Persist everything
         tokio::task::block_in_place(|| {
-            self.context.store.set_kv_string(account_keys::PHONE_NUMBER, &phone_number)?;
-            self.context.store.set_kv_string(account_keys::ACI_UUID, &link_response.uuid.to_string())?;
-            self.context.store.set_kv_string(account_keys::PNI_UUID, &link_response.pni.to_string())?;
-            self.context.store.set_kv_string(account_keys::DEVICE_ID, &link_response.device_id.to_string())?;
-            self.context.store.set_kv_string(account_keys::PASSWORD, &password)?;
-            self.context.store.set_kv_blob(account_keys::IDENTITY_KEY_PAIR, &aci_identity.serialize())?;
-            self.context.store.set_kv_blob(account_keys::PNI_IDENTITY_KEY_PAIR, &pni_identity.serialize())?;
-            self.context.store.set_kv_string(account_keys::REGISTRATION_ID, &aci_reg_id.to_string())?;
-            self.context.store.set_kv_string(account_keys::PNI_REGISTRATION_ID, &pni_reg_id.to_string())?;
-            self.context.store.set_kv_string(account_keys::IS_PRIMARY_DEVICE, "false")?;
-            self.context.store.set_kv_string(account_keys::REGISTERED, "true")?;
+            self.context
+                .store
+                .set_kv_string(account_keys::PHONE_NUMBER, &phone_number)?;
+            self.context
+                .store
+                .set_kv_string(account_keys::ACI_UUID, &link_response.uuid.to_string())?;
+            self.context
+                .store
+                .set_kv_string(account_keys::PNI_UUID, &link_response.pni.to_string())?;
+            self.context.store.set_kv_string(
+                account_keys::DEVICE_ID,
+                &link_response.device_id.to_string(),
+            )?;
+            self.context
+                .store
+                .set_kv_string(account_keys::PASSWORD, &password)?;
+            self.context
+                .store
+                .set_kv_blob(account_keys::IDENTITY_KEY_PAIR, &aci_identity.serialize())?;
+            self.context.store.set_kv_blob(
+                account_keys::PNI_IDENTITY_KEY_PAIR,
+                &pni_identity.serialize(),
+            )?;
+            self.context
+                .store
+                .set_kv_string(account_keys::REGISTRATION_ID, &aci_reg_id.to_string())?;
+            self.context
+                .store
+                .set_kv_string(account_keys::PNI_REGISTRATION_ID, &pni_reg_id.to_string())?;
+            self.context
+                .store
+                .set_kv_string(account_keys::IS_PRIMARY_DEVICE, "false")?;
+            self.context
+                .store
+                .set_kv_string(account_keys::REGISTERED, "true")?;
 
             if let Some(profile_key) = &provision.profile_key {
-                debug!(len = profile_key.len(), "storing profile key from provision");
-                self.context.store.set_kv_blob(account_keys::PROFILE_KEY, profile_key)?;
+                debug!(
+                    len = profile_key.len(),
+                    "storing profile key from provision"
+                );
+                self.context
+                    .store
+                    .set_kv_blob(account_keys::PROFILE_KEY, profile_key)?;
             } else {
                 debug!("provision message did not include profile key");
             }
@@ -982,27 +1167,44 @@ impl SignalManager for ManagerImpl {
             if let Some(ref aep) = provision.account_entropy_pool
                 && !aep.is_empty()
             {
-                debug!(aep_len = aep.len(), "storing Account Entropy Pool from provision");
-                self.context.store.set_kv_string("account_entropy_pool", aep)?;
+                debug!(
+                    aep_len = aep.len(),
+                    "storing Account Entropy Pool from provision"
+                );
+                self.context
+                    .store
+                    .set_kv_string("account_entropy_pool", aep)?;
             }
             if let Some(master_key) = &provision.master_key {
                 debug!(len = master_key.len(), "storing master key from provision");
-                self.context.store.set_kv_blob(account_keys::MASTER_KEY, master_key)?;
+                self.context
+                    .store
+                    .set_kv_blob(account_keys::MASTER_KEY, master_key)?;
             } else if provision.account_entropy_pool.is_none() {
-                warn!("provision message included neither master key nor AEP - storage sync will not work");
+                warn!(
+                    "provision message included neither master key nor AEP - storage sync will not work"
+                );
             }
 
             // Save the pre-keys we generated above to the local store so they
             // can be found when decrypting incoming pre-key messages.
-            self.context.store.save_signed_pre_key(aci_signed_pre_key.id, &aci_signed_pre_key)
+            self.context
+                .store
+                .save_signed_pre_key(aci_signed_pre_key.id, &aci_signed_pre_key)
                 .map_err(|e| ManagerError::Other(format!("failed to save signed pre-key: {e}")))?;
-            self.context.store.save_kyber_pre_key(aci_kyber_pre_key.id, &aci_kyber_pre_key)
+            self.context
+                .store
+                .save_kyber_pre_key(aci_kyber_pre_key.id, &aci_kyber_pre_key)
                 .map_err(|e| ManagerError::Other(format!("failed to save kyber pre-key: {e}")))?;
 
             // Set the next-ID counters so the post-link generate_and_upload_pre_keys
             // call doesn't collide with ID 1.
-            self.context.store.set_kv_string("next_signed_pre_key_id", "2")?;
-            self.context.store.set_kv_string("next_kyber_pre_key_id", "2")?;
+            self.context
+                .store
+                .set_kv_string("next_signed_pre_key_id", "2")?;
+            self.context
+                .store
+                .set_kv_string("next_kyber_pre_key_id", "2")?;
 
             Ok::<_, ManagerError>(())
         })?;
@@ -1040,7 +1242,10 @@ impl SignalManager for ManagerImpl {
                     let keys_api = signal_rs_service::api::keys::KeysApi::new(&linked_http);
                     {
                         let helper = crate::helpers::pre_key::PreKeyHelper::new();
-                        match helper.generate_and_upload_pre_keys(&self.context.store, &keys_api).await {
+                        match helper
+                            .generate_and_upload_pre_keys(&self.context.store, &keys_api)
+                            .await
+                        {
                             Ok(()) => {
                                 info!("post-link pre-key upload succeeded");
                             }
@@ -1053,8 +1258,10 @@ impl SignalManager for ManagerImpl {
                     // Now get storage-specific credentials from the chat server
                     match signal_rs_service::api::storage::get_storage_auth(&linked_http).await {
                         Ok(storage_creds) => {
-                            let storage_api =
-                                signal_rs_service::api::storage::StorageApi::new(&linked_http, storage_creds);
+                            let storage_api = signal_rs_service::api::storage::StorageApi::new(
+                                &linked_http,
+                                storage_creds,
+                            );
                             if let Err(e) = self
                                 .context
                                 .storage()
@@ -1085,10 +1292,12 @@ impl SignalManager for ManagerImpl {
         let uuid = self.get_self_uuid().await?;
         let password = tokio::task::block_in_place(|| {
             self.context.store.get_kv_string(account_keys::PASSWORD)
-        })?.ok_or(ManagerError::NotRegistered)?;
+        })?
+        .ok_or(ManagerError::NotRegistered)?;
         let device_id_str = tokio::task::block_in_place(|| {
             self.context.store.get_kv_string(account_keys::DEVICE_ID)
-        })?.unwrap_or_else(|| "1".to_string());
+        })?
+        .unwrap_or_else(|| "1".to_string());
         let device_id: u32 = device_id_str.parse().unwrap_or(1);
 
         let creds = ServiceCredentials {
@@ -1105,7 +1314,9 @@ impl SignalManager for ManagerImpl {
         account_api.delete_account().await?;
 
         tokio::task::block_in_place(|| {
-            self.context.store.set_kv_string(account_keys::REGISTERED, "false")
+            self.context
+                .store
+                .set_kv_string(account_keys::REGISTERED, "false")
         })?;
 
         info!("account unregistered");
@@ -1122,9 +1333,13 @@ impl SignalManager for ManagerImpl {
     // -- Profile ------------------------------------------------------------
 
     async fn update_profile(
-        &self, given_name: Option<&str>, family_name: Option<&str>,
-        about: Option<&str>, about_emoji: Option<&str>,
-        avatar_path: Option<&str>, remove_avatar: bool,
+        &self,
+        given_name: Option<&str>,
+        family_name: Option<&str>,
+        about: Option<&str>,
+        about_emoji: Option<&str>,
+        avatar_path: Option<&str>,
+        remove_avatar: bool,
     ) -> Result<()> {
         info!("updating profile");
         let http = self.build_http_client().await?;
@@ -1133,16 +1348,19 @@ impl SignalManager for ManagerImpl {
         // Delegate to ProfileHelper which handles proper AES-256-GCM encryption
         // of the profile name and about fields using the profile key, and computes
         // the profile key commitment and version.
-        self.context.profile().update_profile(
-            &self.context.store,
-            &profile_api,
-            given_name,
-            family_name,
-            about,
-            about_emoji,
-            avatar_path,
-            remove_avatar,
-        ).await?;
+        self.context
+            .profile()
+            .update_profile(
+                &self.context.store,
+                &profile_api,
+                given_name,
+                family_name,
+                about,
+                about_emoji,
+                avatar_path,
+                remove_avatar,
+            )
+            .await?;
 
         // Update the local profile in the self-recipient record
         let uuid = self.get_self_uuid().await?;
@@ -1155,9 +1373,10 @@ impl SignalManager for ManagerImpl {
                     about,
                     about_emoji,
                     avatar_path,
-                ) {
-                    warn!(error = %e, "failed to update recipient profile");
-                }
+                )
+            {
+                warn!(error = %e, "failed to update recipient profile");
+            }
         });
 
         info!("profile updated");
@@ -1166,9 +1385,8 @@ impl SignalManager for ManagerImpl {
 
     async fn get_username(&self) -> Result<Option<String>> {
         debug!("loading username from store");
-        let username = tokio::task::block_in_place(|| {
-            self.context.store.get_kv_string("username")
-        })?;
+        let username =
+            tokio::task::block_in_place(|| self.context.store.get_kv_string("username"))?;
         Ok(username)
     }
 
@@ -1187,18 +1405,16 @@ impl SignalManager for ManagerImpl {
         // Generate a zero-knowledge proof for the username
         let mut randomness = [0u8; 32];
         rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut randomness);
-        let zk_proof = parsed.proof(&randomness)
+        let zk_proof = parsed
+            .proof(&randomness)
             .map_err(|e| ManagerError::Other(format!("username proof generation failed: {e}")))?;
 
         // Encrypt the username for server-side storage.
         // create_for_username requires rand 0.9's CryptoRng.
         let mut rng = rand_09::rng();
-        let (_entropy, encrypted_data) = usernames::create_for_username(
-            &mut rng,
-            username.to_string(),
-            None,
-        )
-        .map_err(|e| ManagerError::Other(format!("username encryption failed: {e}")))?;
+        let (_entropy, encrypted_data) =
+            usernames::create_for_username(&mut rng, username.to_string(), None)
+                .map_err(|e| ManagerError::Other(format!("username encryption failed: {e}")))?;
 
         let request = signal_rs_service::api::account::UsernameHashRequest {
             username_hashes: vec![b64(&username_hash)],
@@ -1214,9 +1430,7 @@ impl SignalManager for ManagerImpl {
         account_api.confirm_username(&confirm_request).await?;
 
         // Store locally
-        tokio::task::block_in_place(|| {
-            self.context.store.set_kv_string("username", username)
-        })?;
+        tokio::task::block_in_place(|| self.context.store.set_kv_string("username", username))?;
 
         info!("username set");
         Ok(())
@@ -1229,9 +1443,7 @@ impl SignalManager for ManagerImpl {
 
         account_api.delete_username().await?;
 
-        tokio::task::block_in_place(|| {
-            self.context.store.delete_kv("username")
-        })?;
+        tokio::task::block_in_place(|| self.context.store.delete_kv("username"))?;
 
         info!("username deleted");
         Ok(())
@@ -1244,10 +1456,12 @@ impl SignalManager for ManagerImpl {
         let uuid = self.get_self_uuid().await?;
         let password = tokio::task::block_in_place(|| {
             self.context.store.get_kv_string(account_keys::PASSWORD)
-        })?.ok_or(ManagerError::NotRegistered)?;
+        })?
+        .ok_or(ManagerError::NotRegistered)?;
         let device_id_str = tokio::task::block_in_place(|| {
             self.context.store.get_kv_string(account_keys::DEVICE_ID)
-        })?.unwrap_or_else(|| "1".to_string());
+        })?
+        .unwrap_or_else(|| "1".to_string());
         let device_id: u32 = device_id_str.parse().unwrap_or(1);
 
         let creds = ServiceCredentials {
@@ -1281,10 +1495,12 @@ impl SignalManager for ManagerImpl {
         let uuid = self.get_self_uuid().await?;
         let password = tokio::task::block_in_place(|| {
             self.context.store.get_kv_string(account_keys::PASSWORD)
-        })?.ok_or(ManagerError::NotRegistered)?;
+        })?
+        .ok_or(ManagerError::NotRegistered)?;
         let self_device_id_str = tokio::task::block_in_place(|| {
             self.context.store.get_kv_string(account_keys::DEVICE_ID)
-        })?.unwrap_or_else(|| "1".to_string());
+        })?
+        .unwrap_or_else(|| "1".to_string());
         let self_device_id: u32 = self_device_id_str.parse().unwrap_or(1);
 
         let creds = ServiceCredentials {
@@ -1319,8 +1535,11 @@ impl SignalManager for ManagerImpl {
     // -- Messages -----------------------------------------------------------
 
     async fn send_message(
-        &self, recipients: &[RecipientIdentifier], message: &str,
-        attachments: &[String], quote_timestamp: Option<u64>,
+        &self,
+        recipients: &[RecipientIdentifier],
+        message: &str,
+        attachments: &[String],
+        quote_timestamp: Option<u64>,
         mentions: &[(Uuid, u32, u32)],
     ) -> Result<SendResult> {
         info!(recipient_count = recipients.len(), "sending message");
@@ -1339,9 +1558,14 @@ impl SignalManager for ManagerImpl {
         }
 
         // Build a proper SignalContent::Data with protobuf encoding
-        let mention_infos: Vec<MentionInfo> = mentions.iter().map(|(uuid, start, length)| {
-            MentionInfo { uuid: *uuid, start: *start, length: *length }
-        }).collect();
+        let mention_infos: Vec<MentionInfo> = mentions
+            .iter()
+            .map(|(uuid, start, length)| MentionInfo {
+                uuid: *uuid,
+                start: *start,
+                length: *length,
+            })
+            .collect();
 
         // Build quote info if replying to a message
         let quote = if let Some(qt) = quote_timestamp {
@@ -1350,13 +1574,19 @@ impl SignalManager for ManagerImpl {
                     // Determine the author: if sender_id is set it's an incoming message,
                     // otherwise it's our own outgoing message.
                     let author = if let Some(sender_id) = msg.sender_id {
-                        self.context.store.get_recipient_by_id(sender_id).ok()
+                        self.context
+                            .store
+                            .get_recipient_by_id(sender_id)
+                            .ok()
                             .flatten()
                             .and_then(|r| r.aci)
                             .and_then(|aci| Uuid::parse_str(&aci).ok())
                             .map(ServiceId::aci)
                     } else {
-                        self.context.store.get_kv_string(account_keys::ACI_UUID).ok()
+                        self.context
+                            .store
+                            .get_kv_string(account_keys::ACI_UUID)
+                            .ok()
                             .flatten()
                             .and_then(|aci| Uuid::parse_str(&aci).ok())
                             .map(ServiceId::aci)
@@ -1380,7 +1610,12 @@ impl SignalManager for ManagerImpl {
             None
         };
 
-        let profile_key = self.context.store.get_kv_blob(account_keys::PROFILE_KEY).ok().flatten();
+        let profile_key = self
+            .context
+            .store
+            .get_kv_blob(account_keys::PROFILE_KEY)
+            .ok()
+            .flatten();
         let content = SignalContent::Data(DataContent {
             body: Some(message.to_string()),
             attachments: attachment_infos.clone(),
@@ -1402,7 +1637,10 @@ impl SignalManager for ManagerImpl {
 
         for recipient in recipients {
             let dest_uuid = self.resolve_recipient_uuid(recipient).await?;
-            match self.encrypt_and_send(&dest_uuid, &content, timestamp, false, true).await {
+            match self
+                .encrypt_and_send(&dest_uuid, &content, timestamp, false, true)
+                .await
+            {
                 Ok(sealed) => {
                     results.push(crate::types::SendMessageResult {
                         recipient: recipient.clone(),
@@ -1432,35 +1670,49 @@ impl SignalManager for ManagerImpl {
                 });
 
                 // Build unidentified delivery status for each successful recipient
-                let unidentified_status: Vec<signal_rs_protos::sync_message::sent::UnidentifiedDeliveryStatus> = results.iter()
+                let unidentified_status: Vec<
+                    signal_rs_protos::sync_message::sent::UnidentifiedDeliveryStatus,
+                > = results
+                    .iter()
                     .filter(|r| r.success)
                     .filter_map(|r| {
                         let uuid = match &r.recipient {
                             RecipientIdentifier::Uuid(u) => Some(*u),
                             RecipientIdentifier::PhoneNumber(num) => {
                                 tokio::task::block_in_place(|| {
-                                    self.context.store.get_recipient_by_number(num).ok().flatten()
+                                    self.context
+                                        .store
+                                        .get_recipient_by_number(num)
+                                        .ok()
+                                        .flatten()
                                         .and_then(|rec| rec.aci)
                                         .and_then(|aci| Uuid::parse_str(&aci).ok())
                                 })
                             }
                             RecipientIdentifier::Username(name) => {
                                 tokio::task::block_in_place(|| {
-                                    self.context.store.get_recipient_by_username(name).ok().flatten()
+                                    self.context
+                                        .store
+                                        .get_recipient_by_username(name)
+                                        .ok()
+                                        .flatten()
                                         .and_then(|rec| rec.aci)
                                         .and_then(|aci| Uuid::parse_str(&aci).ok())
                                 })
                             }
                         };
-                        uuid.map(|u| signal_rs_protos::sync_message::sent::UnidentifiedDeliveryStatus {
-                            destination_service_id: Some(u.to_string()),
-                            unidentified: Some(r.is_unidentified),
+                        uuid.map(|u| {
+                            signal_rs_protos::sync_message::sent::UnidentifiedDeliveryStatus {
+                                destination_service_id: Some(u.to_string()),
+                                unidentified: Some(r.is_unidentified),
+                            }
                         })
                     })
                     .collect();
 
                 // Use the first successful recipient as the destination
-                let destination_service_id = unidentified_status.first()
+                let destination_service_id = unidentified_status
+                    .first()
                     .and_then(|s| s.destination_service_id.clone());
 
                 let sync_message = signal_rs_protos::SyncMessage {
@@ -1485,7 +1737,10 @@ impl SignalManager for ManagerImpl {
                 let sync_raw = proto_content.encode_to_vec();
                 let sync_plaintext = signal_rs_service::content::pad_plaintext_public(&sync_raw);
 
-                if let Err(e) = self.encrypt_and_send_raw(&self_uuid, &sync_plaintext, timestamp, false, false).await {
+                if let Err(e) = self
+                    .encrypt_and_send_raw(&self_uuid, &sync_plaintext, timestamp, false, false)
+                    .await
+                {
                     warn!(error = %e, "failed to send sync transcript (non-fatal)");
                 }
             }
@@ -1500,16 +1755,19 @@ impl SignalManager for ManagerImpl {
             }
         }) {
             for recipient in recipients {
-                if let Ok(store_recipient) = tokio::task::block_in_place(|| {
-                    self.resolve_recipient(recipient)
-                })
+                if let Ok(store_recipient) =
+                    tokio::task::block_in_place(|| self.resolve_recipient(recipient))
                     && let Err(e) = tokio::task::block_in_place(|| {
-                        let thread = self.context.store.get_or_create_thread_for_recipient(store_recipient.id)?;
+                        let thread = self
+                            .context
+                            .store
+                            .get_or_create_thread_for_recipient(store_recipient.id)?;
                         let quote_id = match quote_timestamp {
-                            Some(qt) => {
-                                self.context.store.get_message_by_timestamp_and_sender(qt as i64, self_recipient.id)?
-                                    .map(|m| m.id)
-                            }
+                            Some(qt) => self
+                                .context
+                                .store
+                                .get_message_by_timestamp_and_sender(qt as i64, self_recipient.id)?
+                                .map(|m| m.id),
                             None => None,
                         };
                         let attachments_json = if attachment_infos.is_empty() {
@@ -1528,11 +1786,16 @@ impl SignalManager for ManagerImpl {
                             None,
                             attachments_json.as_deref(),
                         )?;
-                        self.context.store.update_thread_on_message(thread.id, timestamp as i64, false)?;
+                        self.context.store.update_thread_on_message(
+                            thread.id,
+                            timestamp as i64,
+                            false,
+                        )?;
                         Ok::<_, ManagerError>(())
-                    }) {
-                        warn!(error = %e, "failed to store sent message locally");
-                    }
+                    })
+                {
+                    warn!(error = %e, "failed to store sent message locally");
+                }
             }
         }
 
@@ -1541,8 +1804,12 @@ impl SignalManager for ManagerImpl {
     }
 
     async fn send_edit_message(
-        &self, recipients: &[RecipientIdentifier], target_timestamp: u64,
-        new_text: &str, attachments: &[String], mentions: &[(Uuid, u32, u32)],
+        &self,
+        recipients: &[RecipientIdentifier],
+        target_timestamp: u64,
+        new_text: &str,
+        attachments: &[String],
+        mentions: &[(Uuid, u32, u32)],
     ) -> Result<SendResult> {
         info!(target_timestamp, "sending edit message");
         let timestamp = self.current_timestamp_millis();
@@ -1560,17 +1827,23 @@ impl SignalManager for ManagerImpl {
             }
         }
 
-        let mention_infos: Vec<MentionInfo> = mentions.iter().map(|(uuid, start, length)| {
-            MentionInfo { uuid: *uuid, start: *start, length: *length }
-        }).collect();
+        let mention_infos: Vec<MentionInfo> = mentions
+            .iter()
+            .map(|(uuid, start, length)| MentionInfo {
+                uuid: *uuid,
+                start: *start,
+                length: *length,
+            })
+            .collect();
 
         // Build a DataMessage for the edit, then wrap it in an EditMessage protobuf
         let data_message = signal_rs_protos::DataMessage {
             body: Some(new_text.to_string()),
             timestamp: Some(timestamp),
             attachments: attachment_pointers,
-            body_ranges: mention_infos.iter().map(|m| {
-                signal_rs_protos::data_message::BodyRange {
+            body_ranges: mention_infos
+                .iter()
+                .map(|m| signal_rs_protos::data_message::BodyRange {
                     start: Some(m.start),
                     length: Some(m.length),
                     associated_value: Some(
@@ -1578,8 +1851,8 @@ impl SignalManager for ManagerImpl {
                             m.uuid.to_string(),
                         ),
                     ),
-                }
-            }).collect(),
+                })
+                .collect(),
             ..Default::default()
         };
         let edit_message = signal_rs_protos::EditMessage {
@@ -1596,7 +1869,10 @@ impl SignalManager for ManagerImpl {
 
         for recipient in recipients {
             let dest_uuid = self.resolve_recipient_uuid(recipient).await?;
-            match self.encrypt_and_send_raw(&dest_uuid, &plaintext, timestamp, false, true).await {
+            match self
+                .encrypt_and_send_raw(&dest_uuid, &plaintext, timestamp, false, true)
+                .await
+            {
                 Ok(sealed) => {
                     results.push(crate::types::SendMessageResult {
                         recipient: recipient.clone(),
@@ -1621,13 +1897,20 @@ impl SignalManager for ManagerImpl {
     }
 
     async fn send_remote_delete(
-        &self, recipients: &[RecipientIdentifier], target_timestamp: u64,
+        &self,
+        recipients: &[RecipientIdentifier],
+        target_timestamp: u64,
     ) -> Result<SendResult> {
         info!(target_timestamp, "sending remote delete");
         let timestamp = self.current_timestamp_millis();
 
         // Build a DataMessage with a delete field
-        let profile_key = self.context.store.get_kv_blob(account_keys::PROFILE_KEY).ok().flatten();
+        let profile_key = self
+            .context
+            .store
+            .get_kv_blob(account_keys::PROFILE_KEY)
+            .ok()
+            .flatten();
         let content = SignalContent::Data(DataContent {
             body: None,
             attachments: Vec::new(),
@@ -1659,7 +1942,10 @@ impl SignalManager for ManagerImpl {
 
         for recipient in recipients {
             let dest_uuid = self.resolve_recipient_uuid(recipient).await?;
-            match self.encrypt_and_send_raw(&dest_uuid, &plaintext, timestamp, false, true).await {
+            match self
+                .encrypt_and_send_raw(&dest_uuid, &plaintext, timestamp, false, true)
+                .await
+            {
                 Ok(sealed) => {
                     results.push(crate::types::SendMessageResult {
                         recipient: recipient.clone(),
@@ -1683,14 +1969,16 @@ impl SignalManager for ManagerImpl {
         Ok(SendResult { timestamp, results })
     }
 
-    async fn send_typing(
-        &self, recipient: &RecipientIdentifier, is_stop: bool,
-    ) -> Result<()> {
+    async fn send_typing(&self, recipient: &RecipientIdentifier, is_stop: bool) -> Result<()> {
         debug!(%recipient, is_stop, "sending typing indicator");
         let timestamp = self.current_timestamp_millis();
         let dest_uuid = self.resolve_recipient_uuid(recipient).await?;
 
-        let action = if is_stop { TypingAction::Stopped } else { TypingAction::Started };
+        let action = if is_stop {
+            TypingAction::Stopped
+        } else {
+            TypingAction::Started
+        };
         let content = SignalContent::Typing(TypingContent {
             action,
             timestamp,
@@ -1698,7 +1986,10 @@ impl SignalManager for ManagerImpl {
         });
 
         // Typing indicators are best-effort; don't fail on error
-        if let Err(e) = self.encrypt_and_send(&dest_uuid, &content, timestamp, true, false).await {
+        if let Err(e) = self
+            .encrypt_and_send(&dest_uuid, &content, timestamp, true, false)
+            .await
+        {
             debug!("typing indicator send failed (non-fatal): {e}");
         }
 
@@ -1706,7 +1997,9 @@ impl SignalManager for ManagerImpl {
     }
 
     async fn send_read_receipt(
-        &self, sender: &RecipientIdentifier, timestamps: &[u64],
+        &self,
+        sender: &RecipientIdentifier,
+        timestamps: &[u64],
     ) -> Result<()> {
         info!(%sender, count = timestamps.len(), "sending read receipt");
         let receipt_timestamp = self.current_timestamp_millis();
@@ -1717,11 +2010,15 @@ impl SignalManager for ManagerImpl {
             timestamps: timestamps.to_vec(),
         });
 
-        self.encrypt_and_send(&dest_uuid, &content, receipt_timestamp, false, false).await.map(|_| ())
+        self.encrypt_and_send(&dest_uuid, &content, receipt_timestamp, false, false)
+            .await
+            .map(|_| ())
     }
 
     async fn send_viewed_receipt(
-        &self, sender: &RecipientIdentifier, timestamps: &[u64],
+        &self,
+        sender: &RecipientIdentifier,
+        timestamps: &[u64],
     ) -> Result<()> {
         info!(%sender, count = timestamps.len(), "sending viewed receipt");
         let receipt_timestamp = self.current_timestamp_millis();
@@ -1732,18 +2029,29 @@ impl SignalManager for ManagerImpl {
             timestamps: timestamps.to_vec(),
         });
 
-        self.encrypt_and_send(&dest_uuid, &content, receipt_timestamp, false, false).await.map(|_| ())
+        self.encrypt_and_send(&dest_uuid, &content, receipt_timestamp, false, false)
+            .await
+            .map(|_| ())
     }
 
     async fn send_reaction(
-        &self, recipients: &[RecipientIdentifier], emoji: &str,
-        target_author: &RecipientIdentifier, target_timestamp: u64, is_remove: bool,
+        &self,
+        recipients: &[RecipientIdentifier],
+        emoji: &str,
+        target_author: &RecipientIdentifier,
+        target_timestamp: u64,
+        is_remove: bool,
     ) -> Result<SendResult> {
         info!(emoji, target_timestamp, is_remove, "sending reaction");
         let timestamp = self.current_timestamp_millis();
         let target_author_uuid = self.resolve_recipient_uuid(target_author).await?;
 
-        let profile_key = self.context.store.get_kv_blob(account_keys::PROFILE_KEY).ok().flatten();
+        let profile_key = self
+            .context
+            .store
+            .get_kv_blob(account_keys::PROFILE_KEY)
+            .ok()
+            .flatten();
         let content = SignalContent::Data(DataContent {
             body: None,
             attachments: Vec::new(),
@@ -1770,7 +2078,10 @@ impl SignalManager for ManagerImpl {
 
         for recipient in recipients {
             let dest_uuid = self.resolve_recipient_uuid(recipient).await?;
-            match self.encrypt_and_send(&dest_uuid, &content, timestamp, false, true).await {
+            match self
+                .encrypt_and_send(&dest_uuid, &content, timestamp, false, true)
+                .await
+            {
                 Ok(sealed) => {
                     results.push(crate::types::SendMessageResult {
                         recipient: recipient.clone(),
@@ -1798,9 +2109,7 @@ impl SignalManager for ManagerImpl {
 
     async fn get_groups(&self) -> Result<Vec<Group>> {
         debug!("loading groups from store");
-        let groups = tokio::task::block_in_place(|| {
-            self.context.store.list_all_groups()
-        })?;
+        let groups = tokio::task::block_in_place(|| self.context.store.list_all_groups())?;
 
         let mut result = Vec::with_capacity(groups.len());
         for g in groups {
@@ -1831,10 +2140,9 @@ impl SignalManager for ManagerImpl {
             };
 
             // Load members from the group_v2_member table
-            let store_members = tokio::task::block_in_place(|| {
-                self.context.store.list_group_members(&g.group_id)
-            })
-            .unwrap_or_default();
+            let store_members =
+                tokio::task::block_in_place(|| self.context.store.list_group_members(&g.group_id))
+                    .unwrap_or_default();
             let members = self.build_group_member_list(&store_members).await;
 
             result.push(Group {
@@ -1852,12 +2160,18 @@ impl SignalManager for ManagerImpl {
     }
 
     async fn create_group(
-        &self, name: &str, members: &[RecipientIdentifier], avatar_path: Option<&str>,
+        &self,
+        name: &str,
+        members: &[RecipientIdentifier],
+        avatar_path: Option<&str>,
     ) -> Result<Group> {
         info!(name, member_count = members.len(), "creating group");
 
         if let Some(path) = avatar_path {
-            debug!(path, "avatar_path provided; avatar upload not yet implemented, storing locally");
+            debug!(
+                path,
+                "avatar_path provided; avatar upload not yet implemented, storing locally"
+            );
         }
 
         // Generate a random group master key (32 bytes)
@@ -1870,11 +2184,9 @@ impl SignalManager for ManagerImpl {
 
         // Insert the group into the local store
         let db_group_id = tokio::task::block_in_place(|| {
-            self.context.store.insert_group(
-                &group_id,
-                &master_key,
-                distribution_id.as_bytes(),
-            )
+            self.context
+                .store
+                .insert_group(&group_id, &master_key, distribution_id.as_bytes())
         })?;
 
         // Resolve and add members
@@ -1883,10 +2195,14 @@ impl SignalManager for ManagerImpl {
 
         // Add self as admin
         let self_recipient = tokio::task::block_in_place(|| {
-            self.context.store.get_or_create_recipient(&self_uuid.to_string())
+            self.context
+                .store
+                .get_or_create_recipient(&self_uuid.to_string())
         })?;
         tokio::task::block_in_place(|| {
-            self.context.store.add_group_member(&group_id, self_recipient.id)
+            self.context
+                .store
+                .add_group_member(&group_id, self_recipient.id)
         })?;
         group_members.push(crate::types::GroupMember {
             uuid: self_uuid,
@@ -1895,13 +2211,14 @@ impl SignalManager for ManagerImpl {
         });
 
         for member in members {
-            let store_recipient = tokio::task::block_in_place(|| {
-                self.resolve_recipient(member)
-            })?;
+            let store_recipient = tokio::task::block_in_place(|| self.resolve_recipient(member))?;
             tokio::task::block_in_place(|| {
-                self.context.store.add_group_member(&group_id, store_recipient.id)
+                self.context
+                    .store
+                    .add_group_member(&group_id, store_recipient.id)
             })?;
-            let member_uuid = store_recipient.aci
+            let member_uuid = store_recipient
+                .aci
                 .as_ref()
                 .and_then(|s| Uuid::parse_str(s).ok())
                 .unwrap_or(Uuid::nil());
@@ -1924,7 +2241,9 @@ impl SignalManager for ManagerImpl {
             access_control: Some(signal_rs_protos::AccessControl {
                 attributes: Some(signal_rs_protos::access_control::AccessRequired::Member as i32),
                 members: Some(signal_rs_protos::access_control::AccessRequired::Member as i32),
-                add_from_invite_link: Some(signal_rs_protos::access_control::AccessRequired::Unsatisfiable as i32),
+                add_from_invite_link: Some(
+                    signal_rs_protos::access_control::AccessRequired::Unsatisfiable as i32,
+                ),
             }),
             version: Some(0),
             ..Default::default()
@@ -1954,15 +2273,23 @@ impl SignalManager for ManagerImpl {
     }
 
     async fn update_group(
-        &self, group_id: &str, name: Option<&str>, description: Option<&str>,
-        avatar_path: Option<&str>, add_members: &[RecipientIdentifier],
-        remove_members: &[RecipientIdentifier], add_admins: &[RecipientIdentifier],
+        &self,
+        group_id: &str,
+        name: Option<&str>,
+        description: Option<&str>,
+        avatar_path: Option<&str>,
+        add_members: &[RecipientIdentifier],
+        remove_members: &[RecipientIdentifier],
+        add_admins: &[RecipientIdentifier],
         remove_admins: &[RecipientIdentifier],
     ) -> Result<Group> {
         info!(group_id, "updating group");
 
         if let Some(path) = avatar_path {
-            debug!(path, "avatar_path provided; avatar upload not yet implemented");
+            debug!(
+                path,
+                "avatar_path provided; avatar upload not yet implemented"
+            );
         }
 
         let group_id_bytes = base64::engine::general_purpose::STANDARD
@@ -1972,11 +2299,13 @@ impl SignalManager for ManagerImpl {
         let stored_group = tokio::task::block_in_place(|| {
             self.context.store.get_group_by_group_id(&group_id_bytes)
         })?;
-        let stored_group = stored_group.ok_or_else(|| ManagerError::InvalidGroup(group_id.to_string()))?;
+        let stored_group =
+            stored_group.ok_or_else(|| ManagerError::InvalidGroup(group_id.to_string()))?;
 
         // Derive secret params for encrypting UUIDs in GroupChange.Actions
-        let master_key = signal_rs_service::groups::GroupMasterKey::from_bytes(&stored_group.master_key)
-            .map_err(|e| ManagerError::InvalidGroup(format!("bad master key: {e}")))?;
+        let master_key =
+            signal_rs_service::groups::GroupMasterKey::from_bytes(&stored_group.master_key)
+                .map_err(|e| ManagerError::InvalidGroup(format!("bad master key: {e}")))?;
         let secret_params = master_key.derive_secret_params();
 
         // Build GroupChange.Actions protobuf
@@ -2009,15 +2338,16 @@ impl SignalManager for ManagerImpl {
 
         // Add members
         for member in add_members {
-            let store_recipient = tokio::task::block_in_place(|| {
-                self.resolve_recipient(member)
-            })?;
+            let store_recipient = tokio::task::block_in_place(|| self.resolve_recipient(member))?;
             tokio::task::block_in_place(|| {
-                self.context.store.add_group_member(&group_id_bytes, store_recipient.id)
+                self.context
+                    .store
+                    .add_group_member(&group_id_bytes, store_recipient.id)
             })?;
 
             let member_uuid = self.resolve_recipient_uuid(member).await?;
-            let encrypted_user_id = crate::helpers::group::encrypt_uuid_with_params(&secret_params, &member_uuid);
+            let encrypted_user_id =
+                crate::helpers::group::encrypt_uuid_with_params(&secret_params, &member_uuid);
             let member_proto = signal_rs_protos::Member {
                 user_id: Some(encrypted_user_id),
                 role: Some(signal_rs_protos::member::Role::Default as i32),
@@ -2025,25 +2355,26 @@ impl SignalManager for ManagerImpl {
                 presentation: None,
                 joined_at_version: None,
             };
-            actions.add_members.push(
-                signal_rs_protos::group_change::actions::AddMemberAction {
+            actions
+                .add_members
+                .push(signal_rs_protos::group_change::actions::AddMemberAction {
                     added: Some(member_proto),
                     join_from_invite_link: Some(false),
-                },
-            );
+                });
         }
 
         // Remove members
         for member in remove_members {
-            let store_recipient = tokio::task::block_in_place(|| {
-                self.resolve_recipient(member)
-            })?;
+            let store_recipient = tokio::task::block_in_place(|| self.resolve_recipient(member))?;
             tokio::task::block_in_place(|| {
-                self.context.store.remove_group_member(&group_id_bytes, store_recipient.id)
+                self.context
+                    .store
+                    .remove_group_member(&group_id_bytes, store_recipient.id)
             })?;
 
             let member_uuid = self.resolve_recipient_uuid(member).await?;
-            let encrypted_user_id = crate::helpers::group::encrypt_uuid_with_params(&secret_params, &member_uuid);
+            let encrypted_user_id =
+                crate::helpers::group::encrypt_uuid_with_params(&secret_params, &member_uuid);
             actions.delete_members.push(
                 signal_rs_protos::group_change::actions::DeleteMemberAction {
                     deleted_user_id: Some(encrypted_user_id),
@@ -2054,7 +2385,8 @@ impl SignalManager for ManagerImpl {
         // Promote members to admin
         for admin in add_admins {
             let admin_uuid = self.resolve_recipient_uuid(admin).await?;
-            let encrypted_user_id = crate::helpers::group::encrypt_uuid_with_params(&secret_params, &admin_uuid);
+            let encrypted_user_id =
+                crate::helpers::group::encrypt_uuid_with_params(&secret_params, &admin_uuid);
             actions.modify_member_roles.push(
                 signal_rs_protos::group_change::actions::ModifyMemberRoleAction {
                     user_id: Some(encrypted_user_id),
@@ -2066,7 +2398,8 @@ impl SignalManager for ManagerImpl {
         // Demote admins to default member
         for admin in remove_admins {
             let admin_uuid = self.resolve_recipient_uuid(admin).await?;
-            let encrypted_user_id = crate::helpers::group::encrypt_uuid_with_params(&secret_params, &admin_uuid);
+            let encrypted_user_id =
+                crate::helpers::group::encrypt_uuid_with_params(&secret_params, &admin_uuid);
             actions.modify_member_roles.push(
                 signal_rs_protos::group_change::actions::ModifyMemberRoleAction {
                     user_id: Some(encrypted_user_id),
@@ -2080,11 +2413,10 @@ impl SignalManager for ManagerImpl {
             let encrypted_title = master_key
                 .encrypt_title(new_name)
                 .unwrap_or_else(|_| new_name.as_bytes().to_vec());
-            actions.modify_title = Some(
-                signal_rs_protos::group_change::actions::ModifyTitleAction {
+            actions.modify_title =
+                Some(signal_rs_protos::group_change::actions::ModifyTitleAction {
                     title: Some(encrypted_title),
-                },
-            );
+                });
         }
 
         // Submit changes to the server
@@ -2096,9 +2428,8 @@ impl SignalManager for ManagerImpl {
         }
 
         // Build the current member list from the store
-        let store_members = tokio::task::block_in_place(|| {
-            self.context.store.list_group_members(&group_id_bytes)
-        })?;
+        let store_members =
+            tokio::task::block_in_place(|| self.context.store.list_group_members(&group_id_bytes))?;
         let members = self.build_group_member_list(&store_members).await;
 
         let result = Group {
@@ -2143,7 +2474,9 @@ impl SignalManager for ManagerImpl {
         // The invite link fragment contains the master key (first 32 bytes)
         // and an invite link password. Parse the data as a Group protobuf
         // to extract the master key properly.
-        let master_key = if let Ok(group_proto) = <signal_rs_protos::Group as prost::Message>::decode(invite_data.as_slice()) {
+        let master_key = if let Ok(group_proto) =
+            <signal_rs_protos::Group as prost::Message>::decode(invite_data.as_slice())
+        {
             group_proto.public_key.unwrap_or_else(|| {
                 // Fallback: use invite_data directly if Group decode succeeds
                 // but has no public_key field
@@ -2170,20 +2503,22 @@ impl SignalManager for ManagerImpl {
         };
 
         tokio::task::block_in_place(|| {
-            self.context.store.insert_group(
-                &group_id,
-                &master_key,
-                distribution_id.as_bytes(),
-            )
+            self.context
+                .store
+                .insert_group(&group_id, &master_key, distribution_id.as_bytes())
         })?;
 
         // Add self as a member
         let self_uuid = self.get_self_uuid().await?;
         let self_recipient = tokio::task::block_in_place(|| {
-            self.context.store.get_or_create_recipient(&self_uuid.to_string())
+            self.context
+                .store
+                .get_or_create_recipient(&self_uuid.to_string())
         })?;
         tokio::task::block_in_place(|| {
-            self.context.store.add_group_member(&group_id, self_recipient.id)
+            self.context
+                .store
+                .add_group_member(&group_id, self_recipient.id)
         })?;
 
         let group_id_b64 = base64::engine::general_purpose::STANDARD.encode(group_id);
@@ -2228,10 +2563,14 @@ impl SignalManager for ManagerImpl {
         // Remove self from local group membership
         let self_uuid = self.get_self_uuid().await?;
         let self_recipient = tokio::task::block_in_place(|| {
-            self.context.store.get_or_create_recipient(&self_uuid.to_string())
+            self.context
+                .store
+                .get_or_create_recipient(&self_uuid.to_string())
         })?;
         tokio::task::block_in_place(|| {
-            self.context.store.remove_group_member(&group_id_bytes, self_recipient.id)
+            self.context
+                .store
+                .remove_group_member(&group_id_bytes, self_recipient.id)
         })?;
 
         info!("left group");
@@ -2250,9 +2589,7 @@ impl SignalManager for ManagerImpl {
         })?;
         let group = group.ok_or_else(|| ManagerError::InvalidGroup(group_id.to_string()))?;
 
-        tokio::task::block_in_place(|| {
-            self.context.store.delete_group(group.id)
-        })?;
+        tokio::task::block_in_place(|| self.context.store.delete_group(group.id))?;
 
         info!("group deleted");
         Ok(())
@@ -2262,28 +2599,25 @@ impl SignalManager for ManagerImpl {
 
     async fn get_recipients(&self) -> Result<Vec<RecipientInfo>> {
         debug!("loading contacts from store");
-        let recipients = tokio::task::block_in_place(|| {
-            self.context.store.list_contacts()
-        })?;
+        let recipients = tokio::task::block_in_place(|| self.context.store.list_contacts())?;
 
         let result = recipients
             .into_iter()
             .filter_map(|r| {
-                let uuid = r.aci.as_ref()
-                    .and_then(|s| Uuid::parse_str(s).ok())?;
-                let profile_name = r.profile_given_name.as_ref().map(|given| {
-                    match &r.profile_family_name {
+                let uuid = r.aci.as_ref().and_then(|s| Uuid::parse_str(s).ok())?;
+                let profile_name = r
+                    .profile_given_name
+                    .as_ref()
+                    .map(|given| match &r.profile_family_name {
                         Some(family) if !family.is_empty() => format!("{given} {family}"),
                         _ => given.clone(),
-                    }
-                }).or_else(|| {
-                    r.given_name.as_ref().map(|given| {
-                        match &r.family_name {
+                    })
+                    .or_else(|| {
+                        r.given_name.as_ref().map(|given| match &r.family_name {
                             Some(family) if !family.is_empty() => format!("{given} {family}"),
                             _ => given.clone(),
-                        }
-                    })
-                });
+                        })
+                    });
 
                 Some(RecipientInfo {
                     uuid,
@@ -2299,40 +2633,41 @@ impl SignalManager for ManagerImpl {
     }
 
     async fn set_contact_name(
-        &self, recipient: &RecipientIdentifier, given_name: &str, family_name: Option<&str>,
+        &self,
+        recipient: &RecipientIdentifier,
+        given_name: &str,
+        family_name: Option<&str>,
     ) -> Result<()> {
         info!(%recipient, "setting contact name");
-        let mut store_recipient = tokio::task::block_in_place(|| {
-            self.resolve_recipient(recipient)
-        })?;
+        let mut store_recipient =
+            tokio::task::block_in_place(|| self.resolve_recipient(recipient))?;
 
         store_recipient.given_name = Some(given_name.to_string());
         store_recipient.family_name = family_name.map(|s| s.to_string());
 
-        tokio::task::block_in_place(|| {
-            self.context.store.update_recipient(&store_recipient)
-        })?;
+        tokio::task::block_in_place(|| self.context.store.update_recipient(&store_recipient))?;
         Ok(())
     }
 
     async fn set_contacts_blocked(
-        &self, recipients: &[RecipientIdentifier], blocked: bool,
+        &self,
+        recipients: &[RecipientIdentifier],
+        blocked: bool,
     ) -> Result<()> {
         info!(blocked, "setting contacts blocked");
         for recipient in recipients {
-            let store_recipient = tokio::task::block_in_place(|| {
-                self.resolve_recipient(recipient)
-            })?;
+            let store_recipient =
+                tokio::task::block_in_place(|| self.resolve_recipient(recipient))?;
             tokio::task::block_in_place(|| {
-                self.context.store.set_recipient_blocked(store_recipient.id, blocked)
+                self.context
+                    .store
+                    .set_recipient_blocked(store_recipient.id, blocked)
             })?;
         }
         Ok(())
     }
 
-    async fn set_groups_blocked(
-        &self, group_ids: &[String], blocked: bool,
-    ) -> Result<()> {
+    async fn set_groups_blocked(&self, group_ids: &[String], blocked: bool) -> Result<()> {
         info!(blocked, "setting groups blocked");
         for group_id_str in group_ids {
             let group_id_bytes = base64::engine::general_purpose::STANDARD
@@ -2341,25 +2676,30 @@ impl SignalManager for ManagerImpl {
             let group = tokio::task::block_in_place(|| {
                 self.context.store.get_group_by_group_id(&group_id_bytes)
             })?;
-            let mut group = group.ok_or_else(|| ManagerError::InvalidGroup(group_id_str.clone()))?;
+            let mut group =
+                group.ok_or_else(|| ManagerError::InvalidGroup(group_id_str.clone()))?;
             group.blocked = blocked;
-            tokio::task::block_in_place(|| {
-                self.context.store.save_group(&group)
-            })?;
+            tokio::task::block_in_place(|| self.context.store.save_group(&group))?;
         }
         Ok(())
     }
 
     async fn set_expiration_timer(
-        &self, recipient: &RecipientIdentifier, seconds: u32,
+        &self,
+        recipient: &RecipientIdentifier,
+        seconds: u32,
     ) -> Result<()> {
         info!(%recipient, seconds, "setting expiration timer");
-        let store_recipient = tokio::task::block_in_place(|| {
-            self.resolve_recipient(recipient)
-        })?;
-        let timer = if seconds == 0 { None } else { Some(seconds as i64) };
+        let store_recipient = tokio::task::block_in_place(|| self.resolve_recipient(recipient))?;
+        let timer = if seconds == 0 {
+            None
+        } else {
+            Some(seconds as i64)
+        };
         tokio::task::block_in_place(|| {
-            self.context.store.set_recipient_expiration(store_recipient.id, timer)
+            self.context
+                .store
+                .set_recipient_expiration(store_recipient.id, timer)
         })?;
         Ok(())
     }
@@ -2370,9 +2710,7 @@ impl SignalManager for ManagerImpl {
         info!(path, "uploading sticker pack");
 
         // Read the sticker pack data from the directory/file
-        let data = tokio::task::block_in_place(|| {
-            std::fs::read(path)
-        })?;
+        let data = tokio::task::block_in_place(|| std::fs::read(path))?;
 
         let http = self.build_http_client().await?;
         let attachment_api = signal_rs_service::api::attachment::AttachmentApi::new(&http);
@@ -2434,57 +2772,66 @@ impl SignalManager for ManagerImpl {
     async fn get_sticker_packs(&self) -> Result<Vec<StickerPack>> {
         debug!("loading sticker packs from store");
 
-        let packs = tokio::task::block_in_place(|| -> Result<Vec<StickerPack>> {
-            // Query all sticker-related keys from the key-value store
-            let mut stmt = self.context.store.conn().prepare(
+        let packs =
+            tokio::task::block_in_place(|| -> Result<Vec<StickerPack>> {
+                // Query all sticker-related keys from the key-value store
+                let mut stmt = self.context.store.conn().prepare(
                 "SELECT key, value FROM key_value WHERE key LIKE 'sticker_pack.%' ORDER BY _id"
             ).map_err(signal_rs_store::StoreError::from)?;
 
-            let rows = stmt.query_map([], |row| {
-                let _key: String = row.get(0)?;
-                let value: String = row.get(1)?;
-                Ok(value)
-            }).map_err(signal_rs_store::StoreError::from)?;
+                let rows = stmt
+                    .query_map([], |row| {
+                        let _key: String = row.get(0)?;
+                        let value: String = row.get(1)?;
+                        Ok(value)
+                    })
+                    .map_err(signal_rs_store::StoreError::from)?;
 
-            let mut packs = Vec::new();
-            for row in rows {
-                let json_str = row.map_err(signal_rs_store::StoreError::from)?;
-                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&json_str) {
+                let mut packs = Vec::new();
+                for row in rows {
+                    let json_str = row.map_err(signal_rs_store::StoreError::from)?;
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&json_str) {
+                        packs.push(StickerPack {
+                            pack_id: v["pack_id"].as_str().unwrap_or("").to_string(),
+                            pack_key: v["pack_key"].as_str().unwrap_or("").to_string(),
+                            title: v["title"].as_str().map(|s| s.to_string()),
+                            author: v["author"].as_str().map(|s| s.to_string()),
+                            installed: v["installed"].as_bool().unwrap_or(false),
+                        });
+                    }
+                }
+
+                // Also query the sticker table for any sticker packs stored directly
+                let mut stmt2 = self
+                    .context
+                    .store
+                    .conn()
+                    .prepare("SELECT pack_id, pack_key, installed FROM sticker ORDER BY _id")
+                    .map_err(signal_rs_store::StoreError::from)?;
+
+                let sticker_rows = stmt2
+                    .query_map([], |row| {
+                        let pack_id: Vec<u8> = row.get(0)?;
+                        let pack_key: Vec<u8> = row.get(1)?;
+                        let installed: bool = row.get::<_, i64>(2)? != 0;
+                        Ok((pack_id, pack_key, installed))
+                    })
+                    .map_err(signal_rs_store::StoreError::from)?;
+
+                for row in sticker_rows {
+                    let (pack_id, pack_key, installed) =
+                        row.map_err(signal_rs_store::StoreError::from)?;
                     packs.push(StickerPack {
-                        pack_id: v["pack_id"].as_str().unwrap_or("").to_string(),
-                        pack_key: v["pack_key"].as_str().unwrap_or("").to_string(),
-                        title: v["title"].as_str().map(|s| s.to_string()),
-                        author: v["author"].as_str().map(|s| s.to_string()),
-                        installed: v["installed"].as_bool().unwrap_or(false),
+                        pack_id: hex::encode(&pack_id),
+                        pack_key: hex::encode(&pack_key),
+                        title: None,
+                        author: None,
+                        installed,
                     });
                 }
-            }
 
-            // Also query the sticker table for any sticker packs stored directly
-            let mut stmt2 = self.context.store.conn().prepare(
-                "SELECT pack_id, pack_key, installed FROM sticker ORDER BY _id"
-            ).map_err(signal_rs_store::StoreError::from)?;
-
-            let sticker_rows = stmt2.query_map([], |row| {
-                let pack_id: Vec<u8> = row.get(0)?;
-                let pack_key: Vec<u8> = row.get(1)?;
-                let installed: bool = row.get::<_, i64>(2)? != 0;
-                Ok((pack_id, pack_key, installed))
-            }).map_err(signal_rs_store::StoreError::from)?;
-
-            for row in sticker_rows {
-                let (pack_id, pack_key, installed) = row.map_err(signal_rs_store::StoreError::from)?;
-                packs.push(StickerPack {
-                    pack_id: hex::encode(&pack_id),
-                    pack_key: hex::encode(&pack_key),
-                    title: None,
-                    author: None,
-                    installed,
-                });
-            }
-
-            Ok(packs)
-        })?;
+                Ok(packs)
+            })?;
 
         Ok(packs)
     }
@@ -2519,7 +2866,10 @@ impl SignalManager for ManagerImpl {
             let raw = proto_content.encode_to_vec();
             let plaintext = signal_rs_service::content::pad_plaintext_public(&raw);
 
-            if let Err(e) = self.encrypt_and_send_raw(&self_uuid, &plaintext, timestamp, false, false).await {
+            if let Err(e) = self
+                .encrypt_and_send_raw(&self_uuid, &plaintext, timestamp, false, false)
+                .await
+            {
                 warn!("failed to send sync request for {:?}: {e}", req_type);
             }
         }
@@ -2543,8 +2893,8 @@ impl SignalManager for ManagerImpl {
             }
         };
 
-        let deadline = tokio::time::Instant::now()
-            + std::time::Duration::from_secs(timeout_seconds);
+        let deadline =
+            tokio::time::Instant::now() + std::time::Duration::from_secs(timeout_seconds);
         let mut messages = Vec::new();
         let receive_helper = crate::helpers::receive::ReceiveHelper::new();
 
@@ -2635,11 +2985,8 @@ impl SignalManager for ManagerImpl {
             };
 
             // For sealed sender (type 6), the real sender comes from unseal
-            let effective_source = override_source
-                .as_deref()
-                .unwrap_or(source_uuid_str);
-            let effective_device = override_device
-                .unwrap_or(source_device);
+            let effective_source = override_source.as_deref().unwrap_or(source_uuid_str);
+            let effective_device = override_device.unwrap_or(source_device);
 
             // Process the decrypted content through the receive helper
             // Re-encode as an envelope with plaintext content for the helper
@@ -2667,22 +3014,33 @@ impl SignalManager for ManagerImpl {
                     messages.append(&mut msgs);
                     // Send delivery receipt back to sender (if enabled)
                     let send_receipts = tokio::task::block_in_place(|| {
-                        self.context.store.get_kv_string("config.send_delivery_receipts")
-                    }).unwrap_or(None).unwrap_or_else(|| "true".to_string()) != "false";
+                        self.context
+                            .store
+                            .get_kv_string("config.send_delivery_receipts")
+                    })
+                    .unwrap_or(None)
+                    .unwrap_or_else(|| "true".to_string())
+                        != "false";
 
-                    if send_receipts
-                        && let Ok(sender_uuid) = Uuid::parse_str(effective_source) {
-                            let receipt_content = SignalContent::Receipt(ReceiptContent {
-                                receipt_type: ReceiptType::Delivery,
-                                timestamps: vec![timestamp],
-                            });
-                            let receipt_ts = self.current_timestamp_millis();
-                            if let Err(e) = self.encrypt_and_send(
-                                &sender_uuid, &receipt_content, receipt_ts, false, false,
-                            ).await {
-                                debug!(error = %e, "failed to send delivery receipt (best-effort)");
-                            }
+                    if send_receipts && let Ok(sender_uuid) = Uuid::parse_str(effective_source) {
+                        let receipt_content = SignalContent::Receipt(ReceiptContent {
+                            receipt_type: ReceiptType::Delivery,
+                            timestamps: vec![timestamp],
+                        });
+                        let receipt_ts = self.current_timestamp_millis();
+                        if let Err(e) = self
+                            .encrypt_and_send(
+                                &sender_uuid,
+                                &receipt_content,
+                                receipt_ts,
+                                false,
+                                false,
+                            )
+                            .await
+                        {
+                            debug!(error = %e, "failed to send delivery receipt (best-effort)");
                         }
+                    }
                 }
                 Err(e) => {
                     warn!("failed to process decrypted envelope: {e}");
@@ -2695,10 +3053,7 @@ impl SignalManager for ManagerImpl {
             warn!(error = %e, "failed to close WebSocket");
         }
 
-        info!(
-            message_count = messages.len(),
-            "message receiving complete"
-        );
+        info!(message_count = messages.len(), "message receiving complete");
         Ok(messages)
     }
 
@@ -2719,17 +3074,20 @@ impl SignalManager for ManagerImpl {
                 "SELECT address, identity_key, added_timestamp, trust_level FROM identity ORDER BY _id"
             ).map_err(signal_rs_store::StoreError::from)?;
 
-            let rows = stmt.query_map([], |row| {
-                let address: String = row.get(0)?;
-                let identity_key: Vec<u8> = row.get(1)?;
-                let added: i64 = row.get(2)?;
-                let trust_level_int: i64 = row.get(3)?;
-                Ok((address, identity_key, added, trust_level_int))
-            }).map_err(signal_rs_store::StoreError::from)?;
+            let rows = stmt
+                .query_map([], |row| {
+                    let address: String = row.get(0)?;
+                    let identity_key: Vec<u8> = row.get(1)?;
+                    let added: i64 = row.get(2)?;
+                    let trust_level_int: i64 = row.get(3)?;
+                    Ok((address, identity_key, added, trust_level_int))
+                })
+                .map_err(signal_rs_store::StoreError::from)?;
 
             let mut identities = Vec::new();
             for row in rows {
-                let (address, identity_key, added, trust_level_int) = row.map_err(signal_rs_store::StoreError::from)?;
+                let (address, identity_key, added, trust_level_int) =
+                    row.map_err(signal_rs_store::StoreError::from)?;
                 let uuid = Uuid::parse_str(&address).unwrap_or(Uuid::nil());
                 let trust_level = match trust_level_int {
                     0 => signal_rs_protocol::TrustLevel::Untrusted,
@@ -2752,22 +3110,21 @@ impl SignalManager for ManagerImpl {
     }
 
     async fn trust_identity_verified(
-        &self, recipient: &RecipientIdentifier, _safety_number: &str,
+        &self,
+        recipient: &RecipientIdentifier,
+        _safety_number: &str,
     ) -> Result<()> {
         info!(%recipient, "trusting identity as verified");
         let address = self.resolve_address(recipient).await?;
         tokio::task::block_in_place(|| {
-            self.context.store.set_identity_trust_level(
-                &address,
-                signal_rs_protocol::TrustLevel::TrustedVerified,
-            )
+            self.context
+                .store
+                .set_identity_trust_level(&address, signal_rs_protocol::TrustLevel::TrustedVerified)
         })?;
         Ok(())
     }
 
-    async fn trust_identity_all_keys(
-        &self, recipient: &RecipientIdentifier,
-    ) -> Result<()> {
+    async fn trust_identity_all_keys(&self, recipient: &RecipientIdentifier) -> Result<()> {
         info!(%recipient, "trusting all keys for identity");
         let address = self.resolve_address(recipient).await?;
         tokio::task::block_in_place(|| {
@@ -2782,10 +3139,17 @@ impl SignalManager for ManagerImpl {
     // -- Polls --------------------------------------------------------------
 
     async fn send_poll_create(
-        &self, recipients: &[RecipientIdentifier], question: &str,
-        options: &[String], multi_select: bool,
+        &self,
+        recipients: &[RecipientIdentifier],
+        question: &str,
+        options: &[String],
+        multi_select: bool,
     ) -> Result<SendResult> {
-        info!(question, option_count = options.len(), "sending poll create");
+        info!(
+            question,
+            option_count = options.len(),
+            "sending poll create"
+        );
         let timestamp = self.current_timestamp_millis();
 
         // Build a DataMessage protobuf directly with the poll encoded as
@@ -2814,7 +3178,10 @@ impl SignalManager for ManagerImpl {
         let mut results = Vec::new();
         for recipient in recipients {
             let dest_uuid = self.resolve_recipient_uuid(recipient).await?;
-            match self.encrypt_and_send_raw(&dest_uuid, &plaintext, timestamp, false, true).await {
+            match self
+                .encrypt_and_send_raw(&dest_uuid, &plaintext, timestamp, false, true)
+                .await
+            {
                 Ok(sealed) => {
                     results.push(crate::types::SendMessageResult {
                         recipient: recipient.clone(),
@@ -2839,7 +3206,10 @@ impl SignalManager for ManagerImpl {
     }
 
     async fn send_poll_vote(
-        &self, recipients: &[RecipientIdentifier], poll_id: u64, option_indices: &[u32],
+        &self,
+        recipients: &[RecipientIdentifier],
+        poll_id: u64,
+        option_indices: &[u32],
     ) -> Result<SendResult> {
         info!(poll_id, "sending poll vote");
         let timestamp = self.current_timestamp_millis();
@@ -2864,7 +3234,10 @@ impl SignalManager for ManagerImpl {
         let mut results = Vec::new();
         for recipient in recipients {
             let dest_uuid = self.resolve_recipient_uuid(recipient).await?;
-            match self.encrypt_and_send_raw(&dest_uuid, &plaintext, timestamp, false, true).await {
+            match self
+                .encrypt_and_send_raw(&dest_uuid, &plaintext, timestamp, false, true)
+                .await
+            {
                 Ok(sealed) => {
                     results.push(crate::types::SendMessageResult {
                         recipient: recipient.clone(),
@@ -2889,7 +3262,9 @@ impl SignalManager for ManagerImpl {
     }
 
     async fn send_poll_terminate(
-        &self, recipients: &[RecipientIdentifier], poll_id: u64,
+        &self,
+        recipients: &[RecipientIdentifier],
+        poll_id: u64,
     ) -> Result<SendResult> {
         info!(poll_id, "sending poll terminate");
         let timestamp = self.current_timestamp_millis();
@@ -2913,7 +3288,10 @@ impl SignalManager for ManagerImpl {
         let mut results = Vec::new();
         for recipient in recipients {
             let dest_uuid = self.resolve_recipient_uuid(recipient).await?;
-            match self.encrypt_and_send_raw(&dest_uuid, &plaintext, timestamp, false, true).await {
+            match self
+                .encrypt_and_send_raw(&dest_uuid, &plaintext, timestamp, false, true)
+                .await
+            {
                 Ok(sealed) => {
                     results.push(crate::types::SendMessageResult {
                         recipient: recipient.clone(),
@@ -2940,7 +3318,10 @@ impl SignalManager for ManagerImpl {
     // -- Payments -----------------------------------------------------------
 
     async fn send_payment_notification(
-        &self, recipient: &RecipientIdentifier, receipt: &str, note: Option<&str>,
+        &self,
+        recipient: &RecipientIdentifier,
+        receipt: &str,
+        note: Option<&str>,
     ) -> Result<SendResult> {
         info!(%recipient, "sending payment notification");
         let timestamp = self.current_timestamp_millis();
@@ -2971,7 +3352,10 @@ impl SignalManager for ManagerImpl {
         };
         let plaintext = proto_content.encode_to_vec();
 
-        let result = match self.encrypt_and_send_raw(&dest_uuid, &plaintext, timestamp, false, true).await {
+        let result = match self
+            .encrypt_and_send_raw(&dest_uuid, &plaintext, timestamp, false, true)
+            .await
+        {
             Ok(sealed) => crate::types::SendMessageResult {
                 recipient: recipient.clone(),
                 success: true,
@@ -2996,7 +3380,10 @@ impl SignalManager for ManagerImpl {
     // -- Number change ------------------------------------------------------
 
     async fn start_change_number(
-        &self, new_number: &str, voice: bool, captcha: Option<&str>,
+        &self,
+        new_number: &str,
+        voice: bool,
+        captcha: Option<&str>,
     ) -> Result<()> {
         info!(new_number, "starting phone number change");
         let http = self.build_http_client().await?;
@@ -3013,14 +3400,12 @@ impl SignalManager for ManagerImpl {
 
         // Store the session ID for the finish step
         tokio::task::block_in_place(|| {
-            self.context.store.set_kv_string(
-                "change_number.session_id",
-                &response.session_id,
-            )?;
-            self.context.store.set_kv_string(
-                "change_number.new_number",
-                new_number,
-            )?;
+            self.context
+                .store
+                .set_kv_string("change_number.session_id", &response.session_id)?;
+            self.context
+                .store
+                .set_kv_string("change_number.new_number", new_number)?;
             Ok::<_, ManagerError>(())
         })?;
 
@@ -3029,7 +3414,10 @@ impl SignalManager for ManagerImpl {
     }
 
     async fn finish_change_number(
-        &self, new_number: &str, code: &str, pin: Option<&str>,
+        &self,
+        new_number: &str,
+        code: &str,
+        pin: Option<&str>,
     ) -> Result<()> {
         info!(new_number, "finishing phone number change");
         let http = self.build_http_client().await?;
@@ -3037,8 +3425,11 @@ impl SignalManager for ManagerImpl {
 
         // Load PNI identity key to include in the request
         let pni_identity_bytes = tokio::task::block_in_place(|| {
-            self.context.store.get_kv_blob(account_keys::PNI_IDENTITY_KEY_PAIR)
-        })?.ok_or_else(|| ManagerError::Other("no PNI identity key pair".into()))?;
+            self.context
+                .store
+                .get_kv_blob(account_keys::PNI_IDENTITY_KEY_PAIR)
+        })?
+        .ok_or_else(|| ManagerError::Other("no PNI identity key pair".into()))?;
         let pni_identity = IdentityKeyPair::from_bytes(&pni_identity_bytes)?;
 
         let request = signal_rs_service::api::account::FinishChangeNumberRequest {
@@ -3052,7 +3443,9 @@ impl SignalManager for ManagerImpl {
 
         // Update local store with the new number
         tokio::task::block_in_place(|| {
-            self.context.store.set_kv_string(account_keys::PHONE_NUMBER, new_number)?;
+            self.context
+                .store
+                .set_kv_string(account_keys::PHONE_NUMBER, new_number)?;
             // Clean up change number session
             if let Err(e) = self.context.store.delete_kv("change_number.session_id") {
                 warn!(error = %e, "failed to clean up change number data");
@@ -3075,9 +3468,9 @@ impl SignalManager for ManagerImpl {
         let account_api = signal_rs_service::api::account::AccountApi::new(&http);
 
         // Load identity key pair to derive encryption key
-        let ik_bytes = tokio::task::block_in_place(|| {
-            self.context.store.get_kv_blob("identity_key_pair")
-        })?.ok_or_else(|| ManagerError::NotRegistered)?;
+        let ik_bytes =
+            tokio::task::block_in_place(|| self.context.store.get_kv_blob("identity_key_pair"))?
+                .ok_or_else(|| ManagerError::NotRegistered)?;
         let identity_pair = IdentityKeyPair::from_bytes(&ik_bytes)
             .map_err(|e| ManagerError::Other(format!("invalid identity key: {e}")))?;
 
@@ -3096,7 +3489,8 @@ impl SignalManager for ManagerImpl {
         let mut nonce_bytes = [0u8; 12];
         rand::thread_rng().fill_bytes(&mut nonce_bytes);
         let nonce = Nonce::from_slice(&nonce_bytes);
-        let ciphertext = cipher.encrypt(nonce, name.as_bytes())
+        let ciphertext = cipher
+            .encrypt(nonce, name.as_bytes())
             .map_err(|e| ManagerError::Other(format!("AES-GCM encrypt failed: {e}")))?;
 
         // Format: version (1 byte) + nonce (12 bytes) + ciphertext (includes tag)
@@ -3116,9 +3510,7 @@ impl SignalManager for ManagerImpl {
 
     // -- Rate limit ---------------------------------------------------------
 
-    async fn submit_rate_limit_challenge(
-        &self, challenge: &str, captcha: &str,
-    ) -> Result<()> {
+    async fn submit_rate_limit_challenge(&self, challenge: &str, captcha: &str) -> Result<()> {
         info!("submitting rate limit challenge");
         let http = self.build_http_client().await?;
         let account_api = signal_rs_service::api::account::AccountApi::new(&http);
@@ -3160,7 +3552,9 @@ impl SignalManager for ManagerImpl {
         let http = self.build_http_client().await?;
         let account_api = signal_rs_service::api::account::AccountApi::new(&http);
 
-        account_api.set_phone_number_discoverability(discoverable).await?;
+        account_api
+            .set_phone_number_discoverability(discoverable)
+            .await?;
         info!(discoverable, "phone number discoverability updated");
         Ok(())
     }
@@ -3168,7 +3562,10 @@ impl SignalManager for ManagerImpl {
     // -- Stories ------------------------------------------------------------
 
     async fn send_story(
-        &self, body: Option<&str>, attachment_path: Option<&str>, allow_replies: bool,
+        &self,
+        body: Option<&str>,
+        attachment_path: Option<&str>,
+        allow_replies: bool,
     ) -> Result<()> {
         info!(?body, ?attachment_path, allow_replies, "sending story");
 
@@ -3208,7 +3605,8 @@ impl SignalManager for ManagerImpl {
         let plaintext = signal_rs_service::content::pad_plaintext_public(&raw);
 
         self.encrypt_and_send_raw(&self_uuid, &plaintext, timestamp, false, true)
-            .await.map(|_| ())?;
+            .await
+            .map(|_| ())?;
 
         info!(timestamp, "story sent");
         Ok(())
@@ -3223,7 +3621,9 @@ impl SignalManager for ManagerImpl {
         response_type: i32,
     ) -> Result<()> {
         info!(
-            ?thread_aci, ?group_id, response_type,
+            ?thread_aci,
+            ?group_id,
+            response_type,
             "sending message request response"
         );
 
@@ -3256,7 +3656,8 @@ impl SignalManager for ManagerImpl {
         let plaintext = signal_rs_service::content::pad_plaintext_public(&raw);
 
         self.encrypt_and_send_raw(&self_uuid, &plaintext, timestamp, false, false)
-            .await.map(|_| ())?;
+            .await
+            .map(|_| ())?;
 
         info!("message request response sent");
         Ok(())
@@ -3267,10 +3668,7 @@ impl ManagerImpl {
     /// Resolve a `RecipientIdentifier` to a UUID (public API).
     ///
     /// Looks up the recipient in the local store and returns the ACI UUID.
-    pub async fn resolve_recipient_to_uuid(
-        &self,
-        recipient: &RecipientIdentifier,
-    ) -> Result<Uuid> {
+    pub async fn resolve_recipient_to_uuid(&self, recipient: &RecipientIdentifier) -> Result<Uuid> {
         self.resolve_recipient_uuid(recipient).await
     }
 
@@ -3298,9 +3696,8 @@ impl ManagerImpl {
         match recipient {
             RecipientIdentifier::Uuid(uuid) => Ok(uuid.to_string()),
             _ => {
-                let store_recipient = tokio::task::block_in_place(|| {
-                    self.resolve_recipient(recipient)
-                })?;
+                let store_recipient =
+                    tokio::task::block_in_place(|| self.resolve_recipient(recipient))?;
                 store_recipient.aci.ok_or_else(|| {
                     ManagerError::Other(format!("recipient {recipient} has no ACI UUID"))
                 })
@@ -3313,10 +3710,12 @@ impl ManagerImpl {
         let uuid = self.get_self_uuid().await?;
         let password = tokio::task::block_in_place(|| {
             self.context.store.get_kv_string(account_keys::PASSWORD)
-        })?.ok_or(ManagerError::NotRegistered)?;
+        })?
+        .ok_or(ManagerError::NotRegistered)?;
         let device_id_str = tokio::task::block_in_place(|| {
             self.context.store.get_kv_string(account_keys::DEVICE_ID)
-        })?.unwrap_or_else(|| "1".to_string());
+        })?
+        .unwrap_or_else(|| "1".to_string());
         let device_id: u32 = device_id_str.parse().unwrap_or(1);
 
         let creds = ServiceCredentials {
@@ -3325,10 +3724,8 @@ impl ManagerImpl {
             password: Some(password),
             device_id: DeviceId(device_id),
         };
-        signal_rs_service::net::http::HttpClient::new(
-            self.context.config.clone(),
-            Some(creds),
-        ).map_err(ManagerError::Service)
+        signal_rs_service::net::http::HttpClient::new(self.context.config.clone(), Some(creds))
+            .map_err(ManagerError::Service)
     }
 
     /// Resolve a RecipientIdentifier to a UUID.
@@ -3337,7 +3734,8 @@ impl ManagerImpl {
             RecipientIdentifier::Uuid(uuid) => Ok(*uuid),
             RecipientIdentifier::PhoneNumber(number) => {
                 // Check if this is our own phone number (note-to-self)
-                if let Ok(Some(own_number)) = self.context.store.get_kv_string(account_keys::PHONE_NUMBER)
+                if let Ok(Some(own_number)) =
+                    self.context.store.get_kv_string(account_keys::PHONE_NUMBER)
                     && &own_number == number
                     && let Ok(Some(aci)) = self.context.store.get_kv_string(account_keys::ACI_UUID)
                 {
@@ -3345,24 +3743,20 @@ impl ManagerImpl {
                         .map_err(|e| ManagerError::Other(format!("invalid self UUID: {e}")));
                 }
                 // Look up in recipients table
-                let store_recipient = tokio::task::block_in_place(|| {
-                    self.resolve_recipient(recipient)
-                })?;
+                let store_recipient =
+                    tokio::task::block_in_place(|| self.resolve_recipient(recipient))?;
                 let aci = store_recipient.aci.ok_or_else(|| {
                     ManagerError::Other(format!("recipient {recipient} has no ACI UUID"))
                 })?;
-                Uuid::parse_str(&aci)
-                    .map_err(|e| ManagerError::Other(format!("invalid UUID: {e}")))
+                Uuid::parse_str(&aci).map_err(|e| ManagerError::Other(format!("invalid UUID: {e}")))
             }
             RecipientIdentifier::Username(username) => {
-                let store_recipient = tokio::task::block_in_place(|| {
-                    self.resolve_recipient(recipient)
-                })?;
+                let store_recipient =
+                    tokio::task::block_in_place(|| self.resolve_recipient(recipient))?;
                 let aci = store_recipient.aci.ok_or_else(|| {
                     ManagerError::Other(format!("recipient {username} has no ACI UUID"))
                 })?;
-                Uuid::parse_str(&aci)
-                    .map_err(|e| ManagerError::Other(format!("invalid UUID: {e}")))
+                Uuid::parse_str(&aci).map_err(|e| ManagerError::Other(format!("invalid UUID: {e}")))
             }
         }
     }
@@ -3415,7 +3809,8 @@ impl ManagerImpl {
         urgent: bool,
     ) -> Result<bool> {
         let plaintext = signal_rs_service::content::encode_content(content);
-        self.encrypt_and_send_raw(dest_uuid, &plaintext, timestamp, online, urgent).await
+        self.encrypt_and_send_raw(dest_uuid, &plaintext, timestamp, online, urgent)
+            .await
     }
 
     /// Encrypt raw protobuf bytes and send to a recipient.
@@ -3439,20 +3834,28 @@ impl ManagerImpl {
         let service_id = ServiceId::aci(*dest_uuid);
 
         // Resolve all device IDs for the recipient (primary + sub-devices)
-        let mut device_ids = tokio::task::block_in_place(|| {
-            self.context.store.get_sub_device_sessions(&service_id)
-        }).unwrap_or_default();
+        let mut device_ids =
+            tokio::task::block_in_place(|| self.context.store.get_sub_device_sessions(&service_id))
+                .unwrap_or_default();
         if !device_ids.contains(&DeviceId::PRIMARY) {
             device_ids.insert(0, DeviceId::PRIMARY);
         }
 
         // When sending to ourselves (sync messages), exclude our own device ID.
-        let self_uuid = self.context.store.get_kv_string(account_keys::ACI_UUID)
-            .ok().flatten()
+        let self_uuid = self
+            .context
+            .store
+            .get_kv_string(account_keys::ACI_UUID)
+            .ok()
+            .flatten()
             .and_then(|s| Uuid::parse_str(&s).ok());
         if self_uuid.as_ref() == Some(dest_uuid) {
-            let own_device_id = self.context.store.get_kv_string(account_keys::DEVICE_ID)
-                .ok().flatten()
+            let own_device_id = self
+                .context
+                .store
+                .get_kv_string(account_keys::DEVICE_ID)
+                .ok()
+                .flatten()
                 .and_then(|s| s.parse::<u32>().ok())
                 .unwrap_or(1);
             device_ids.retain(|d| d.value() != own_device_id);
@@ -3465,7 +3868,10 @@ impl ManagerImpl {
         // Compute unidentified access key from recipient's profile key for sealed sender.
         let ua_helper = crate::helpers::unidentified_access::UnidentifiedAccessHelper::new();
         let unidentified_access_key: Option<Vec<u8>> = tokio::task::block_in_place(|| {
-            if let Ok(Some(recipient)) = self.context.store.get_recipient_by_aci(&dest_uuid.to_string())
+            if let Ok(Some(recipient)) = self
+                .context
+                .store
+                .get_recipient_by_aci(&dest_uuid.to_string())
                 && let Some(ref profile_key) = recipient.profile_key
             {
                 return ua_helper.compute_access_key(profile_key).ok();
@@ -3476,7 +3882,10 @@ impl ManagerImpl {
         // Fetch sender certificate for sealed sender wrapping.
         let sender_cert_bytes: Option<Vec<u8>> = if unidentified_access_key.is_some() {
             let cert_api = signal_rs_service::api::certificate::CertificateApi::new(&http);
-            match ua_helper.get_sender_certificate(&self.context.store, &cert_api).await {
+            match ua_helper
+                .get_sender_certificate(&self.context.store, &cert_api)
+                .await
+            {
                 Ok(cert) => Some(cert),
                 Err(e) => {
                     debug!(%dest_uuid, error = %e, "failed to get sender certificate, falling back to authenticated");
@@ -3488,9 +3897,8 @@ impl ManagerImpl {
         };
 
         // Load our identity key pair for sealed sender wrapping.
-        let our_identity = tokio::task::block_in_place(|| {
-            self.context.store.get_identity_key_pair()
-        }).ok();
+        let our_identity =
+            tokio::task::block_in_place(|| self.context.store.get_identity_key_pair()).ok();
 
         let b64_engine = base64::engine::general_purpose::STANDARD;
 
@@ -3503,8 +3911,10 @@ impl ManagerImpl {
                 // Ensure a session exists for this address.
                 // If not, fetch the pre-key bundle and establish one.
                 let is_new_session = tokio::task::block_in_place(|| {
-                    let existing = self.context.store.load_session(&address)
-                        .map_err(|e| ManagerError::Other(format!("session load failed: {e}")))?;
+                    let existing =
+                        self.context.store.load_session(&address).map_err(|e| {
+                            ManagerError::Other(format!("session load failed: {e}"))
+                        })?;
                     Ok::<bool, ManagerError>(existing.is_none())
                 })?;
 
@@ -3513,7 +3923,9 @@ impl ManagerImpl {
                 let mut kyber_pre_key_id = None;
                 let mut kyber_ciphertext: Option<Vec<u8>> = None;
                 let remote_registration_id = if is_new_session {
-                    let (pkid, spkid, remote_reg_id, kpkid, kyber_ct) = self.establish_session_from_pre_key(&http, &service_id, &address, device_id).await?;
+                    let (pkid, spkid, remote_reg_id, kpkid, kyber_ct) = self
+                        .establish_session_from_pre_key(&http, &service_id, &address, device_id)
+                        .await?;
                     pre_key_id = pkid;
                     signed_pre_key_id = Some(spkid);
                     kyber_pre_key_id = kpkid;
@@ -3523,15 +3935,24 @@ impl ManagerImpl {
                     // Load the remote registration ID from the stored session so the
                     // server can verify we're targeting the correct device registration.
                     // Without this, we'd send reg_id=0 and get 410 Gone every time.
-                    tokio::task::block_in_place(|| {
-                        self.context.store.load_session(&address)
-                    }).ok().flatten()
+                    tokio::task::block_in_place(|| self.context.store.load_session(&address))
+                        .ok()
+                        .flatten()
                         .map(|s| s.remote_registration_id())
                         .unwrap_or(0)
                 };
 
                 let (ciphertext, msg_type, reg_id) = tokio::task::block_in_place(|| {
-                    self.encrypt_for_address(&address, plaintext, is_new_session, pre_key_id, signed_pre_key_id, remote_registration_id, kyber_pre_key_id, kyber_ciphertext.as_deref())
+                    self.encrypt_for_address(
+                        &address,
+                        plaintext,
+                        is_new_session,
+                        pre_key_id,
+                        signed_pre_key_id,
+                        remote_registration_id,
+                        kyber_pre_key_id,
+                        kyber_ciphertext.as_deref(),
+                    )
                 })?;
 
                 info!(
@@ -3550,9 +3971,10 @@ impl ManagerImpl {
                     (&sender_cert_bytes, &our_identity)
                 {
                     // Look up the recipient's identity key for the sealed sender wrapper
-                    let recipient_identity_pub = tokio::task::block_in_place(|| {
-                        self.context.store.get_identity(&address)
-                    }).ok().flatten();
+                    let recipient_identity_pub =
+                        tokio::task::block_in_place(|| self.context.store.get_identity(&address))
+                            .ok()
+                            .flatten();
 
                     if let Some(recipient_ik) = recipient_identity_pub {
                         let ik_bytes = recipient_ik.serialize();
@@ -3635,7 +4057,10 @@ impl ManagerImpl {
             let mut used_sealed_sender = false;
             let send_result = if let Some(ref ua_key) = unidentified_access_key {
                 let ua_key_b64 = b64_engine.encode(ua_key);
-                match message_api.send_message_unidentified(dest_uuid, &request, &ua_key_b64).await {
+                match message_api
+                    .send_message_unidentified(dest_uuid, &request, &ua_key_b64)
+                    .await
+                {
                     Ok(response) => {
                         used_sealed_sender = true;
                         info!(%dest_uuid, "message sent via sealed sender (200 OK)");
@@ -3712,7 +4137,10 @@ impl ManagerImpl {
         kyber_ciphertext: Option<&[u8]>,
     ) -> Result<(Vec<u8>, u32, u32)> {
         // Try to load an existing session
-        let session = self.context.store.load_session(address)
+        let session = self
+            .context
+            .store
+            .load_session(address)
             .map_err(|e| ManagerError::Other(format!("session load failed: {e}")))?;
 
         // For PreKeySignalMessage, include our local registration ID in the protobuf.
@@ -3722,11 +4150,15 @@ impl ManagerImpl {
         match session {
             Some(mut session) => {
                 // Encrypt using the established session
-                let (cbc_ciphertext, counter, keys) = session.encrypt(plaintext)
+                let (cbc_ciphertext, counter, keys) = session
+                    .encrypt(plaintext)
                     .map_err(|e| ManagerError::Other(format!("session encrypt failed: {e}")))?;
 
                 // Get identity keys for MAC computation
-                let our_identity = self.context.store.get_identity_key_pair()
+                let our_identity = self
+                    .context
+                    .store
+                    .get_identity_key_pair()
                     .map_err(|e| ManagerError::Other(format!("failed to get identity: {e}")))?;
                 let sender_identity = our_identity.public_key().serialize();
                 let receiver_identity = session.remote_identity_key();
@@ -3748,13 +4180,16 @@ impl ManagerImpl {
                 );
 
                 // Persist the updated session (chain key advanced)
-                self.context.store.store_session(address, &session)
+                self.context
+                    .store
+                    .store_session(address, &session)
                     .map_err(|e| ManagerError::Other(format!("session store failed: {e}")))?;
 
                 if is_pre_key_session {
                     // Wrap in PreKeySignalMessage for first message in a new session
                     // base_key is the ephemeral key from X3DH, NOT the sending ratchet key
-                    let base_key = session.base_key()
+                    let base_key = session
+                        .base_key()
                         .unwrap_or_else(|| session.local_ephemeral_public());
                     let identity_key = our_identity.public_key().serialize();
                     let wire = WirePreKeySignalMessage::serialize(
@@ -3774,11 +4209,9 @@ impl ManagerImpl {
                     Ok((signal_message, 1, remote_registration_id))
                 }
             }
-            None => {
-                Err(ManagerError::Other(format!(
-                    "no session exists for {address}; session should have been established by caller"
-                )))
-            }
+            None => Err(ManagerError::Other(format!(
+                "no session exists for {address}; session should have been established by caller"
+            ))),
         }
     }
 
@@ -3796,16 +4229,18 @@ impl ManagerImpl {
         debug!(%address, "no session exists, fetching pre-key bundle");
 
         let keys_api = KeysApi::new(http);
-        let bundle = keys_api.get_pre_key_bundle(service_id, device_id).await
-            .map_err(|e| ManagerError::Other(format!(
-                "failed to fetch pre-key bundle for {address}: {e}"
-            )))?;
+        let bundle = keys_api
+            .get_pre_key_bundle(service_id, device_id)
+            .await
+            .map_err(|e| {
+                ManagerError::Other(format!("failed to fetch pre-key bundle for {address}: {e}"))
+            })?;
         let remote_registration_id = bundle.registration_id;
 
         // Load our identity key pair
-        let ik_bytes = tokio::task::block_in_place(|| {
-            self.context.store.get_kv_blob("identity_key_pair")
-        })?.ok_or_else(|| ManagerError::NotRegistered)?;
+        let ik_bytes =
+            tokio::task::block_in_place(|| self.context.store.get_kv_blob("identity_key_pair"))?
+                .ok_or_else(|| ManagerError::NotRegistered)?;
         let identity_pair = IdentityKeyPair::from_bytes(&ik_bytes)
             .map_err(|e| ManagerError::Other(format!("invalid identity key pair: {e}")))?;
 
@@ -3841,7 +4276,10 @@ impl ManagerImpl {
 
         // Extract Kyber pre-key public bytes (if available in the bundle)
         let kyber_pre_key_id = bundle.kyber_pre_key.as_ref().map(|(id, _, _)| id.0);
-        let kyber_pub_bytes = bundle.kyber_pre_key.as_ref().map(|(_, pub_key, _)| pub_key.as_slice());
+        let kyber_pub_bytes = bundle
+            .kyber_pre_key
+            .as_ref()
+            .map(|(_, pub_key, _)| pub_key.as_slice());
 
         // Perform PQXDH to establish the session (includes Kyber if available)
         let (mut session, kyber_ciphertext) = signal_rs_protocol::SessionRecord::new_from_pre_key(
@@ -3850,7 +4288,8 @@ impl ManagerImpl {
             their_spk,
             their_opk,
             kyber_pub_bytes,
-        ).map_err(|e| ManagerError::Other(format!("PQXDH session setup failed: {e}")))?;
+        )
+        .map_err(|e| ManagerError::Other(format!("PQXDH session setup failed: {e}")))?;
 
         // Store the remote registration ID so subsequent sends include the correct value.
         // Without this, reused sessions would send reg_id=0 and the server returns 410 Gone.
@@ -3858,15 +4297,25 @@ impl ManagerImpl {
 
         // Store the new session and the remote identity key
         tokio::task::block_in_place(|| {
-            self.context.store.store_session(address, &session)
+            self.context
+                .store
+                .store_session(address, &session)
                 .map_err(|e| ManagerError::Other(format!("failed to store session: {e}")))?;
-            self.context.store.save_identity(address, &bundle.identity_key)
+            self.context
+                .store
+                .save_identity(address, &bundle.identity_key)
                 .map_err(|e| ManagerError::Other(format!("failed to save identity: {e}")))?;
             Ok::<_, ManagerError>(())
         })?;
 
         debug!(%address, remote_registration_id, ?kyber_pre_key_id, "pre-key session established successfully");
-        Ok((pre_key_id, signed_pre_key_id, remote_registration_id, kyber_pre_key_id, kyber_ciphertext))
+        Ok((
+            pre_key_id,
+            signed_pre_key_id,
+            remote_registration_id,
+            kyber_pre_key_id,
+            kyber_ciphertext,
+        ))
     }
 
     /// Decrypt an envelope's content based on the envelope type.
@@ -3897,23 +4346,18 @@ impl ManagerImpl {
                 // CIPHERTEXT (Whisper message) - decrypt with existing session
                 let sender_uuid = Uuid::parse_str(source_uuid_str)
                     .map_err(|e| ManagerError::Other(format!("invalid source UUID: {e}")))?;
-                let address = ProtocolAddress::new(
-                    ServiceId::aci(sender_uuid),
-                    DeviceId(source_device),
-                );
-                let plaintext = tokio::task::block_in_place(|| {
-                    self.decrypt_whisper(&address, content_bytes)
-                })?;
+                let address =
+                    ProtocolAddress::new(ServiceId::aci(sender_uuid), DeviceId(source_device));
+                let plaintext =
+                    tokio::task::block_in_place(|| self.decrypt_whisper(&address, content_bytes))?;
                 Ok((plaintext, None, None))
             }
             3 => {
                 // PREKEY_BUNDLE - pre-key message, establish session and decrypt
                 let sender_uuid = Uuid::parse_str(source_uuid_str)
                     .map_err(|e| ManagerError::Other(format!("invalid source UUID: {e}")))?;
-                let address = ProtocolAddress::new(
-                    ServiceId::aci(sender_uuid),
-                    DeviceId(source_device),
-                );
+                let address =
+                    ProtocolAddress::new(ServiceId::aci(sender_uuid), DeviceId(source_device));
                 let plaintext = tokio::task::block_in_place(|| {
                     self.decrypt_pre_key_message(&address, content_bytes)
                 })?;
@@ -3922,9 +4366,7 @@ impl ManagerImpl {
             6 => {
                 // UNIDENTIFIED_SENDER (sealed sender)
                 // Unseal the outer layer to discover the real sender, then decrypt
-                tokio::task::block_in_place(|| {
-                    self.decrypt_sealed_sender(content_bytes)
-                })
+                tokio::task::block_in_place(|| self.decrypt_sealed_sender(content_bytes))
             }
             _ => {
                 // Unknown or unhandled envelope type, pass through as-is
@@ -3938,39 +4380,48 @@ impl ManagerImpl {
     ///
     /// Parses the SignalMessage wire format (version + protobuf + 8-byte MAC),
     /// extracts the ratchet key, counter, and ciphertext, then calls session.decrypt().
-    fn decrypt_whisper(
-        &self,
-        address: &ProtocolAddress,
-        ciphertext: &[u8],
-    ) -> Result<Vec<u8>> {
+    fn decrypt_whisper(&self, address: &ProtocolAddress, ciphertext: &[u8]) -> Result<Vec<u8>> {
         use signal_rs_protocol::WireSignalMessage;
 
         let signal_msg = WireSignalMessage::deserialize(ciphertext)
             .map_err(|e| ManagerError::Other(format!("signal message parse failed: {e}")))?;
 
-        let mut session = self.context.store.load_session(address)
+        let mut session = self
+            .context
+            .store
+            .load_session(address)
             .map_err(|e| ManagerError::Other(format!("session load failed: {e}")))?
             .ok_or_else(|| ManagerError::Other(format!("no session for {address}")))?;
 
-        let (plaintext, keys) = session.decrypt(
-            &signal_msg.ciphertext,
-            signal_msg.counter,
-            &signal_msg.ratchet_key,
-        ).map_err(|e| ManagerError::Other(format!("whisper decrypt failed: {e}")))?;
+        let (plaintext, keys) = session
+            .decrypt(
+                &signal_msg.ciphertext,
+                signal_msg.counter,
+                &signal_msg.ratchet_key,
+            )
+            .map_err(|e| ManagerError::Other(format!("whisper decrypt failed: {e}")))?;
 
         // Verify MAC
-        let our_identity = self.context.store.get_identity_key_pair()
+        let our_identity = self
+            .context
+            .store
+            .get_identity_key_pair()
             .map_err(|e| ManagerError::Other(format!("failed to get identity: {e}")))?;
         let our_identity_bytes = our_identity.public_key().serialize();
         let sender_identity = session.remote_identity_key();
 
-        let mac_valid = signal_msg.verify_mac(&keys.mac_key, sender_identity, our_identity_bytes)
+        let mac_valid = signal_msg
+            .verify_mac(&keys.mac_key, sender_identity, our_identity_bytes)
             .map_err(|e| ManagerError::Other(format!("MAC verify error: {e}")))?;
         if !mac_valid {
-            return Err(ManagerError::Other("whisper message MAC verification failed".into()));
+            return Err(ManagerError::Other(
+                "whisper message MAC verification failed".into(),
+            ));
         }
 
-        self.context.store.store_session(address, &session)
+        self.context
+            .store
+            .store_session(address, &session)
             .map_err(|e| ManagerError::Other(format!("session store failed: {e}")))?;
 
         Ok(plaintext)
@@ -3986,21 +4437,29 @@ impl ManagerImpl {
         address: &ProtocolAddress,
         ciphertext: &[u8],
     ) -> Result<Vec<u8>> {
-        use signal_rs_protocol::{WirePreKeySignalMessage, WireSignalMessage, SignedPreKeyId, PreKeyId};
+        use signal_rs_protocol::{
+            PreKeyId, SignedPreKeyId, WirePreKeySignalMessage, WireSignalMessage,
+        };
 
         let pre_key_msg = WirePreKeySignalMessage::deserialize(ciphertext)
             .map_err(|e| ManagerError::Other(format!("pre-key message parse failed: {e}")))?;
 
-        let our_identity = self.context.store.get_identity_key_pair()
-            .map_err(|e| ManagerError::Other(format!("failed to get identity key pair: {e}")))?;
+        let our_identity =
+            self.context.store.get_identity_key_pair().map_err(|e| {
+                ManagerError::Other(format!("failed to get identity key pair: {e}"))
+            })?;
 
         // Look up our signed pre-key
-        let signed_pre_key = self.context.store.get_signed_pre_key(
-            SignedPreKeyId(pre_key_msg.signed_pre_key_id),
-        ).map_err(|e| ManagerError::Other(format!(
-            "failed to load signed pre-key {}: {e}",
-            pre_key_msg.signed_pre_key_id
-        )))?;
+        let signed_pre_key = self
+            .context
+            .store
+            .get_signed_pre_key(SignedPreKeyId(pre_key_msg.signed_pre_key_id))
+            .map_err(|e| {
+                ManagerError::Other(format!(
+                    "failed to load signed pre-key {}: {e}",
+                    pre_key_msg.signed_pre_key_id
+                ))
+            })?;
 
         // Look up one-time pre-key if specified
         let one_time_pre_key_private = if let Some(pk_id) = pre_key_msg.pre_key_id {
@@ -4020,11 +4479,18 @@ impl ManagerImpl {
             (pre_key_msg.kyber_pre_key_id, &pre_key_msg.kyber_ciphertext)
         {
             use signal_rs_protocol::KyberPreKeyId;
-            match self.context.store.get_kyber_pre_key(KyberPreKeyId(kyber_pk_id)) {
+            match self
+                .context
+                .store
+                .get_kyber_pre_key(KyberPreKeyId(kyber_pk_id))
+            {
                 Ok(kyber_record) => {
                     // key_pair_serialized = public_key (1569 bytes) + secret_key (3169 bytes)
                     let sk_bytes = kyber_record.key_pair_serialized[1569..].to_vec();
-                    let _ = self.context.store.mark_kyber_pre_key_used(KyberPreKeyId(kyber_pk_id));
+                    let _ = self
+                        .context
+                        .store
+                        .mark_kyber_pre_key_used(KyberPreKeyId(kyber_pk_id));
                     Some((sk_bytes, kyber_ct.clone()))
                 }
                 Err(e) => {
@@ -4037,7 +4503,9 @@ impl ManagerImpl {
         };
 
         // Establish session via PQXDH from receiver perspective
-        let kyber_refs = kyber_data.as_ref().map(|(sk, ct)| (sk.as_slice(), ct.as_slice()));
+        let kyber_refs = kyber_data
+            .as_ref()
+            .map(|(sk, ct)| (sk.as_slice(), ct.as_slice()));
         let mut session = signal_rs_protocol::SessionRecord::new_from_received_pre_key(
             &our_identity,
             &signed_pre_key.private_key,
@@ -4045,7 +4513,8 @@ impl ManagerImpl {
             &pre_key_msg.identity_key,
             &pre_key_msg.base_key,
             kyber_refs,
-        ).map_err(|e| ManagerError::Other(format!("pre-key session setup failed: {e}")))?;
+        )
+        .map_err(|e| ManagerError::Other(format!("pre-key session setup failed: {e}")))?;
 
         // Store the sender's registration ID so we can include it when sending back.
         session.set_remote_registration_id(pre_key_msg.registration_id);
@@ -4054,26 +4523,35 @@ impl ManagerImpl {
         let inner_msg = WireSignalMessage::deserialize(&pre_key_msg.message)
             .map_err(|e| ManagerError::Other(format!("inner signal message parse failed: {e}")))?;
 
-        let (plaintext, keys) = session.decrypt(
-            &inner_msg.ciphertext,
-            inner_msg.counter,
-            &inner_msg.ratchet_key,
-        ).map_err(|e| ManagerError::Other(format!("pre-key message decrypt failed: {e}")))?;
+        let (plaintext, keys) = session
+            .decrypt(
+                &inner_msg.ciphertext,
+                inner_msg.counter,
+                &inner_msg.ratchet_key,
+            )
+            .map_err(|e| ManagerError::Other(format!("pre-key message decrypt failed: {e}")))?;
 
         // Verify MAC on the inner message
         let our_identity_bytes = our_identity.public_key().serialize();
-        let mac_valid = inner_msg.verify_mac(&keys.mac_key, &pre_key_msg.identity_key, our_identity_bytes)
+        let mac_valid = inner_msg
+            .verify_mac(&keys.mac_key, &pre_key_msg.identity_key, our_identity_bytes)
             .map_err(|e| ManagerError::Other(format!("MAC verify error: {e}")))?;
         if !mac_valid {
-            return Err(ManagerError::Other("pre-key message MAC verification failed".into()));
+            return Err(ManagerError::Other(
+                "pre-key message MAC verification failed".into(),
+            ));
         }
 
         // Save the sender's identity
-        if let Ok(identity_key) = signal_rs_protocol::IdentityKey::from_bytes(&pre_key_msg.identity_key) {
+        if let Ok(identity_key) =
+            signal_rs_protocol::IdentityKey::from_bytes(&pre_key_msg.identity_key)
+        {
             let _ = self.context.store.save_identity(address, &identity_key);
         }
 
-        self.context.store.store_session(address, &session)
+        self.context
+            .store
+            .store_session(address, &session)
             .map_err(|e| ManagerError::Other(format!("session store failed: {e}")))?;
 
         Ok(plaintext)
@@ -4090,16 +4568,19 @@ impl ManagerImpl {
         &self,
         ciphertext: &[u8],
     ) -> Result<(Vec<u8>, Option<String>, Option<u32>)> {
-        let our_identity = self.context.store.get_identity_key_pair()
-            .map_err(|e| ManagerError::Other(format!("failed to get identity key pair: {e}")))?;
+        let our_identity =
+            self.context.store.get_identity_key_pair().map_err(|e| {
+                ManagerError::Other(format!("failed to get identity key pair: {e}"))
+            })?;
 
         let timestamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
 
-        let unsealed = signal_rs_protocol::unseal_sealed_sender(ciphertext, &our_identity, timestamp)
-            .map_err(|e| ManagerError::Other(format!("sealed sender unseal failed: {e}")))?;
+        let unsealed =
+            signal_rs_protocol::unseal_sealed_sender(ciphertext, &our_identity, timestamp)
+                .map_err(|e| ManagerError::Other(format!("sealed sender unseal failed: {e}")))?;
 
         let sender_uuid_str = unsealed.sender_uuid.to_string();
         let sender_device = unsealed.sender_device_id.value();
@@ -4117,7 +4598,9 @@ impl ManagerImpl {
         );
 
         // Save the sender's identity key from the sealed sender layer
-        if let Ok(identity_key) = signal_rs_protocol::IdentityKey::from_bytes(&unsealed.sender_identity_key) {
+        if let Ok(identity_key) =
+            signal_rs_protocol::IdentityKey::from_bytes(&unsealed.sender_identity_key)
+        {
             let _ = self.context.store.save_identity(&address, &identity_key);
         }
 
@@ -4126,7 +4609,10 @@ impl ManagerImpl {
             3 => self.decrypt_pre_key_message(&address, &unsealed.content)?,
             1 => self.decrypt_whisper(&address, &unsealed.content)?,
             _ => {
-                debug!(msg_type = unsealed.msg_type, "unknown inner msg_type, passing through");
+                debug!(
+                    msg_type = unsealed.msg_type,
+                    "unknown inner msg_type, passing through"
+                );
                 unsealed.content
             }
         };
@@ -4139,10 +4625,7 @@ impl ManagerImpl {
     /// Fetches pending messages from the server via GET /v1/messages, processes
     /// each envelope through the standard decrypt/receive pipeline, and acknowledges
     /// each message via DELETE /v1/messages/uuid/{guid}.
-    async fn receive_messages_http_fallback(
-        &self,
-        timeout_seconds: u64,
-    ) -> Result<Vec<Message>> {
+    async fn receive_messages_http_fallback(&self, timeout_seconds: u64) -> Result<Vec<Message>> {
         debug!("falling back to HTTP message polling");
         let http = self.build_http_client().await?;
         let message_api = signal_rs_service::api::message::MessageApi::new(&http);
@@ -4150,7 +4633,8 @@ impl ManagerImpl {
         let response = tokio::time::timeout(
             std::time::Duration::from_secs(timeout_seconds),
             message_api.get_messages_structured(),
-        ).await;
+        )
+        .await;
 
         let incoming = match response {
             Ok(Ok(resp)) => resp,
@@ -4169,7 +4653,10 @@ impl ManagerImpl {
             return Ok(Vec::new());
         }
 
-        debug!(count = incoming.messages.len(), "received envelopes via HTTP polling");
+        debug!(
+            count = incoming.messages.len(),
+            "received envelopes via HTTP polling"
+        );
 
         let receive_helper = crate::helpers::receive::ReceiveHelper::new();
         let mut messages = Vec::new();
@@ -4193,9 +4680,10 @@ impl ManagerImpl {
             if envelope_type == 5 {
                 debug!("receipt envelope, skipping");
                 if let Some(ref guid) = entity.server_guid
-                    && let Err(e) = message_api.acknowledge_message(guid).await {
-                        debug!("failed to ack receipt envelope: {e}");
-                    }
+                    && let Err(e) = message_api.acknowledge_message(guid).await
+                {
+                    debug!("failed to ack receipt envelope: {e}");
+                }
                 continue;
             }
 
@@ -4203,9 +4691,10 @@ impl ManagerImpl {
                 Some(b) => b,
                 None => {
                     if let Some(ref guid) = entity.server_guid
-                        && let Err(e) = message_api.acknowledge_message(guid).await {
-                            debug!("failed to ack empty envelope: {e}");
-                        }
+                        && let Err(e) = message_api.acknowledge_message(guid).await
+                    {
+                        debug!("failed to ack empty envelope: {e}");
+                    }
                     continue;
                 }
             };
@@ -4222,19 +4711,17 @@ impl ManagerImpl {
                     warn!("failed to decrypt HTTP-polled envelope: {e}");
                     // Acknowledge even on decrypt failure to avoid re-delivery loops
                     if let Some(ref guid) = entity.server_guid
-                        && let Err(e) = message_api.acknowledge_message(guid).await {
-                            debug!("failed to ack failed envelope: {e}");
-                        }
+                        && let Err(e) = message_api.acknowledge_message(guid).await
+                    {
+                        debug!("failed to ack failed envelope: {e}");
+                    }
                     continue;
                 }
             };
 
             // For sealed sender (type 6), the real sender comes from unseal
-            let effective_source = override_source
-                .as_deref()
-                .unwrap_or(source_uuid_str);
-            let effective_device = override_device
-                .unwrap_or(source_device);
+            let effective_source = override_source.as_deref().unwrap_or(source_uuid_str);
+            let effective_device = override_device.unwrap_or(source_device);
 
             // Build a decrypted envelope for the receive helper
             let decrypted_envelope = signal_rs_protos::Envelope {
@@ -4246,9 +4733,10 @@ impl ManagerImpl {
                 server_timestamp: entity.server_timestamp,
                 server_guid: entity.server_guid.clone(),
                 story: entity.story,
-                reporting_token: entity.reporting_token.as_ref().and_then(|t| {
-                    base64::engine::general_purpose::STANDARD.decode(t).ok()
-                }),
+                reporting_token: entity
+                    .reporting_token
+                    .as_ref()
+                    .and_then(|t| base64::engine::general_purpose::STANDARD.decode(t).ok()),
                 destination_service_id: entity.destination_uuid.clone(),
                 urgent: entity.urgent,
                 updated_pni: None,
@@ -4263,22 +4751,33 @@ impl ManagerImpl {
                     messages.append(&mut msgs);
                     // Send delivery receipt back to sender (if enabled)
                     let send_receipts = tokio::task::block_in_place(|| {
-                        self.context.store.get_kv_string("config.send_delivery_receipts")
-                    }).unwrap_or(None).unwrap_or_else(|| "true".to_string()) != "false";
+                        self.context
+                            .store
+                            .get_kv_string("config.send_delivery_receipts")
+                    })
+                    .unwrap_or(None)
+                    .unwrap_or_else(|| "true".to_string())
+                        != "false";
 
-                    if send_receipts
-                        && let Ok(sender_uuid) = Uuid::parse_str(effective_source) {
-                            let receipt_content = SignalContent::Receipt(ReceiptContent {
-                                receipt_type: ReceiptType::Delivery,
-                                timestamps: vec![timestamp],
-                            });
-                            let receipt_ts = self.current_timestamp_millis();
-                            if let Err(e) = self.encrypt_and_send(
-                                &sender_uuid, &receipt_content, receipt_ts, false, false,
-                            ).await {
-                                debug!(error = %e, "failed to send delivery receipt (best-effort)");
-                            }
+                    if send_receipts && let Ok(sender_uuid) = Uuid::parse_str(effective_source) {
+                        let receipt_content = SignalContent::Receipt(ReceiptContent {
+                            receipt_type: ReceiptType::Delivery,
+                            timestamps: vec![timestamp],
+                        });
+                        let receipt_ts = self.current_timestamp_millis();
+                        if let Err(e) = self
+                            .encrypt_and_send(
+                                &sender_uuid,
+                                &receipt_content,
+                                receipt_ts,
+                                false,
+                                false,
+                            )
+                            .await
+                        {
+                            debug!(error = %e, "failed to send delivery receipt (best-effort)");
                         }
+                    }
                 }
                 Err(e) => {
                     warn!("failed to process HTTP-polled envelope: {e}");
@@ -4287,9 +4786,10 @@ impl ManagerImpl {
 
             // Acknowledge the message so the server removes it from the queue
             if let Some(ref guid) = entity.server_guid
-                && let Err(e) = message_api.acknowledge_message(guid).await {
-                    warn!("failed to acknowledge message {guid}: {e}");
-                }
+                && let Err(e) = message_api.acknowledge_message(guid).await
+            {
+                warn!("failed to acknowledge message {guid}: {e}");
+            }
         }
 
         info!(

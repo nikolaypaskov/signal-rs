@@ -1,9 +1,9 @@
 use ratatui::{
+    Frame,
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::Style,
     text::{Line, Span},
     widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap},
-    Frame,
 };
 
 use super::theme;
@@ -58,7 +58,10 @@ pub fn render_help(frame: &mut Frame, area: Rect, _state: &AppState) {
             Span::raw("Quit"),
         ]),
         Line::from(""),
-        Line::from(Span::styled("  Chat - Composing Mode", theme::primary_bold())),
+        Line::from(Span::styled(
+            "  Chat - Composing Mode",
+            theme::primary_bold(),
+        )),
         Line::from(vec![
             Span::styled("  Enter     ", theme::accent()),
             Span::raw("Send message"),
@@ -72,7 +75,10 @@ pub fn render_help(frame: &mut Frame, area: Rect, _state: &AppState) {
             Span::raw("Open command palette"),
         ]),
         Line::from(""),
-        Line::from(Span::styled("  Chat - Navigating Mode", theme::primary_bold())),
+        Line::from(Span::styled(
+            "  Chat - Navigating Mode",
+            theme::primary_bold(),
+        )),
         Line::from(vec![
             Span::styled("  j/k       ", theme::accent()),
             Span::raw("Select messages"),
@@ -136,9 +142,7 @@ pub fn render_settings(frame: &mut Frame, area: Rect, state: &AppState) {
     let settings = &state.settings;
     let sel = settings.selected_index;
 
-    let toggle_str = |enabled: bool| -> &str {
-        if enabled { "◉" } else { "○" }
-    };
+    let toggle_str = |enabled: bool| -> &str { if enabled { "◉" } else { "○" } };
 
     let item_style = |idx: usize| -> Style {
         if idx == sel {
@@ -195,10 +199,7 @@ pub fn render_settings(frame: &mut Frame, area: Rect, state: &AppState) {
     lines.push(Line::from(Span::styled("  Account", theme::primary_bold())));
     lines.push(Line::from(""));
 
-    let phone = settings
-        .phone_number
-        .as_deref()
-        .unwrap_or("Not linked");
+    let phone = settings.phone_number.as_deref().unwrap_or("Not linked");
     lines.push(Line::from(vec![
         Span::styled("  Phone: ", theme::accent()),
         Span::raw(phone),
@@ -261,7 +262,10 @@ pub fn render_welcome(frame: &mut Frame, area: Rect, state: &AppState) {
     }
 
     welcome_text.push(Line::from(""));
-    welcome_text.push(Line::from(Span::styled("Quick Start", theme::primary_bold())));
+    welcome_text.push(Line::from(Span::styled(
+        "Quick Start",
+        theme::primary_bold(),
+    )));
     welcome_text.push(Line::from(vec![
         Span::styled("  Enter  ", theme::accent()),
         Span::raw("Open conversation, start typing immediately"),
@@ -331,10 +335,7 @@ pub fn render_confirm(frame: &mut Frame, state: &AppState) {
 
     let text = vec![
         Line::from(""),
-        Line::from(Span::styled(
-            dialog.message.as_str(),
-            theme::primary(),
-        )),
+        Line::from(Span::styled(dialog.message.as_str(), theme::primary())),
         Line::from(""),
         Line::from(vec![
             Span::styled("  [Y]", theme::success_bold()),

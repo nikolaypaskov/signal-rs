@@ -26,14 +26,16 @@ pub async fn execute(args: UpdateProfileArgs) -> Result<()> {
 
     use signal_rs_manager::manager::SignalManager;
 
-    manager.update_profile(
-        args.given_name.as_deref(),
-        args.family_name.as_deref(),
-        args.about.as_deref(),
-        args.about_emoji.as_deref(),
-        args.avatar.as_deref(),
-        args.remove_avatar,
-    ).await
+    manager
+        .update_profile(
+            args.given_name.as_deref(),
+            args.family_name.as_deref(),
+            args.about.as_deref(),
+            args.about_emoji.as_deref(),
+            args.avatar.as_deref(),
+            args.remove_avatar,
+        )
+        .await
         .map_err(|e| color_eyre::eyre::eyre!("failed to update profile: {e}"))?;
 
     eprintln!("Profile updated.");

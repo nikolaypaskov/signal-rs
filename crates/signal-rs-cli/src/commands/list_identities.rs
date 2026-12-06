@@ -2,7 +2,7 @@ use color_eyre::Result;
 
 use signal_rs_manager::manager::SignalManager;
 
-use super::{load_manager, parse_recipient, GlobalOpts};
+use super::{GlobalOpts, load_manager, parse_recipient};
 use crate::output;
 
 #[derive(clap::Args)]
@@ -12,9 +12,15 @@ pub struct ListIdentitiesArgs {
 }
 
 pub async fn execute(args: ListIdentitiesArgs, global: &GlobalOpts) -> Result<()> {
-    let manager = load_manager(global.account.as_deref(), global.config.as_deref(), global.db_passphrase.as_deref())?;
+    let manager = load_manager(
+        global.account.as_deref(),
+        global.config.as_deref(),
+        global.db_passphrase.as_deref(),
+    )?;
 
-    let mut identities = manager.get_identities().await
+    let mut identities = manager
+        .get_identities()
+        .await
         .map_err(|e| color_eyre::eyre::eyre!("failed to list identities: {e}"))?;
 
     // Filter by recipient if provided

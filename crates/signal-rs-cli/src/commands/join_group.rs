@@ -11,7 +11,9 @@ pub async fn execute(args: JoinGroupArgs) -> Result<()> {
 
     use signal_rs_manager::manager::SignalManager;
 
-    let group = manager.join_group(&args.uri).await
+    let group = manager
+        .join_group(&args.uri)
+        .await
         .map_err(|e| color_eyre::eyre::eyre!("failed to join group: {e}"))?;
 
     eprintln!("Joined group '{}' (ID: {}).", group.name, group.id);

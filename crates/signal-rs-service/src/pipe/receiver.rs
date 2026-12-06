@@ -16,9 +16,12 @@ use futures::stream::BoxStream;
 use prost::Message;
 use tracing::{debug, warn};
 
-use signal_rs_protos::Envelope;
-use signal_rs_protocol::stores::{IdentityKeyStore, KyberPreKeyStore, PreKeyStore, SenderKeyStore, SessionStore, SignedPreKeyStore};
+use signal_rs_protocol::stores::{
+    IdentityKeyStore, KyberPreKeyStore, PreKeyStore, SenderKeyStore, SessionStore,
+    SignedPreKeyStore,
+};
 use signal_rs_protocol::{DeviceId, ProtocolAddress, ServiceId};
+use signal_rs_protos::Envelope;
 
 use crate::content::{
     CallContent, CallType, DataContent, ReceiptContent, ReceiptType, SignalContent, StoryContent,
@@ -35,14 +38,33 @@ const INITIAL_RECONNECT_DELAY: Duration = Duration::from_secs(1);
 const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(60);
 
 /// Receives and decrypts messages from the Signal service.
-pub struct MessageReceiver<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + PreKeyStore + KyberPreKeyStore + Send + Sync> {
+pub struct MessageReceiver<
+    S: SessionStore
+        + IdentityKeyStore
+        + SenderKeyStore
+        + SignedPreKeyStore
+        + PreKeyStore
+        + KyberPreKeyStore
+        + Send
+        + Sync,
+> {
     /// The connection manager for obtaining WebSocket connections.
     connection: ConnectionManager,
     /// The cipher for decrypting messages.
     cipher: SignalCipher<S>,
 }
 
-impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + PreKeyStore + KyberPreKeyStore + Send + Sync> MessageReceiver<S> {
+impl<
+    S: SessionStore
+        + IdentityKeyStore
+        + SenderKeyStore
+        + SignedPreKeyStore
+        + PreKeyStore
+        + KyberPreKeyStore
+        + Send
+        + Sync,
+> MessageReceiver<S>
+{
     /// Create a new message receiver.
     pub fn new(connection: ConnectionManager, store: S) -> Self {
         Self {
@@ -81,8 +103,7 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
                                     match ws.receive_request().await {
                                         Ok(request) => {
                                             // Acknowledge the message
-                                            if let Err(e) =
-                                                ws.send_response(request.id, 200).await
+                                            if let Err(e) = ws.send_response(request.id, 200).await
                                             {
                                                 warn!("failed to ack message: {e}");
                                             }
@@ -141,10 +162,8 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
                                 );
                                 tokio::time::sleep(reconnect_delay).await;
                                 // Exponential backoff
-                                reconnect_delay = std::cmp::min(
-                                    reconnect_delay * 2,
-                                    MAX_RECONNECT_DELAY,
-                                );
+                                reconnect_delay =
+                                    std::cmp::min(reconnect_delay * 2, MAX_RECONNECT_DELAY);
                                 continue;
                             }
                         }
@@ -200,20 +219,15 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
                 // contains the sealed ciphertext which wraps the real sender
                 // identity and the encrypted Content protobuf.
                 debug!("received sealed sender envelope, unsealing");
-                let plaintext = self
-                    .cipher
-                    .decrypt_sealed_sender(&content_bytes)
-                    .await?;
+                let plaintext = self.cipher.decrypt_sealed_sender(&content_bytes).await?;
 
                 // Parse the decrypted bytes as a Content protobuf
-                let proto_content =
-                    signal_rs_protos::Content::decode(plaintext.data.as_slice()).map_err(
-                        |e| {
-                            ServiceError::InvalidResponse(format!(
-                                "failed to decode Content protobuf from sealed sender: {e}"
-                            ))
-                        },
-                    )?;
+                let proto_content = signal_rs_protos::Content::decode(plaintext.data.as_slice())
+                    .map_err(|e| {
+                        ServiceError::InvalidResponse(format!(
+                            "failed to decode Content protobuf from sealed sender: {e}"
+                        ))
+                    })?;
 
                 // Route to the appropriate SignalContent variant
                 let content = self.content_from_proto(&proto_content, timestamp)?;
@@ -228,13 +242,10 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
         };
 
         // Build the sender address
-        let sender_uuid = uuid::Uuid::parse_str(source_uuid).map_err(|e| {
-            ServiceError::InvalidResponse(format!("invalid source UUID: {e}"))
-        })?;
-        let sender_address = ProtocolAddress::new(
-            ServiceId::aci(sender_uuid),
-            DeviceId(source_device),
-        );
+        let sender_uuid = uuid::Uuid::parse_str(source_uuid)
+            .map_err(|e| ServiceError::InvalidResponse(format!("invalid source UUID: {e}")))?;
+        let sender_address =
+            ProtocolAddress::new(ServiceId::aci(sender_uuid), DeviceId(source_device));
 
         // Decrypt the content
         let plaintext = self
@@ -243,8 +254,10 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
             .await?;
 
         // Parse the decrypted bytes as a Content protobuf
-        let proto_content = signal_rs_protos::Content::decode(plaintext.data.as_slice())
-            .map_err(|e| ServiceError::InvalidResponse(format!("failed to decode Content protobuf: {e}")))?;
+        let proto_content =
+            signal_rs_protos::Content::decode(plaintext.data.as_slice()).map_err(|e| {
+                ServiceError::InvalidResponse(format!("failed to decode Content protobuf: {e}"))
+            })?;
 
         // Route to the appropriate SignalContent variant based on which
         // field is populated in the Content protobuf.
@@ -262,7 +275,10 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
         // Check each field in priority order
 
         if let Some(ref dm) = proto.data_message {
-            return Ok(Some(SignalContent::Data(Self::parse_data_message(dm, envelope_timestamp))));
+            return Ok(Some(SignalContent::Data(Self::parse_data_message(
+                dm,
+                envelope_timestamp,
+            ))));
         }
 
         if let Some(ref sm) = proto.sync_message {
@@ -347,34 +363,30 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
             .map(Self::parse_attachment_pointer)
             .collect();
 
-        let quote = dm.quote.as_ref().map(|q| {
-            crate::content::QuoteInfo {
-                id: q.id.unwrap_or(0),
-                author: q.author_aci.as_ref().and_then(|a| {
-                    uuid::Uuid::parse_str(a).ok().map(ServiceId::aci)
-                }),
-                text: q.text.clone(),
-            }
+        let quote = dm.quote.as_ref().map(|q| crate::content::QuoteInfo {
+            id: q.id.unwrap_or(0),
+            author: q
+                .author_aci
+                .as_ref()
+                .and_then(|a| uuid::Uuid::parse_str(a).ok().map(ServiceId::aci)),
+            text: q.text.clone(),
         });
 
-        let reaction = dm.reaction.as_ref().map(|r| {
-            crate::content::ReactionInfo {
-                emoji: r.emoji.clone().unwrap_or_default(),
-                is_remove: r.remove.unwrap_or(false),
-                target_author: r.target_author_aci.as_ref().and_then(|a| {
-                    uuid::Uuid::parse_str(a).ok().map(ServiceId::aci)
-                }),
-                target_sent_timestamp: r.target_sent_timestamp.unwrap_or(0),
-            }
+        let reaction = dm.reaction.as_ref().map(|r| crate::content::ReactionInfo {
+            emoji: r.emoji.clone().unwrap_or_default(),
+            is_remove: r.remove.unwrap_or(false),
+            target_author: r
+                .target_author_aci
+                .as_ref()
+                .and_then(|a| uuid::Uuid::parse_str(a).ok().map(ServiceId::aci)),
+            target_sent_timestamp: r.target_sent_timestamp.unwrap_or(0),
         });
 
-        let sticker = dm.sticker.as_ref().map(|s| {
-            crate::content::StickerInfo {
-                pack_id: s.pack_id.clone().unwrap_or_default(),
-                pack_key: s.pack_key.clone().unwrap_or_default(),
-                sticker_id: s.sticker_id.unwrap_or(0),
-                emoji: s.emoji.clone(),
-            }
+        let sticker = dm.sticker.as_ref().map(|s| crate::content::StickerInfo {
+            pack_id: s.pack_id.clone().unwrap_or_default(),
+            pack_key: s.pack_key.clone().unwrap_or_default(),
+            sticker_id: s.sticker_id.unwrap_or(0),
+            emoji: s.emoji.clone(),
         });
 
         let contacts = dm
@@ -386,11 +398,7 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
                     .as_ref()
                     .and_then(|n| n.display_name.clone())
                     .unwrap_or_default();
-                let phone_numbers = c
-                    .number
-                    .iter()
-                    .filter_map(|p| p.value.clone())
-                    .collect();
+                let phone_numbers = c.number.iter().filter_map(|p| p.value.clone()).collect();
                 crate::content::SharedContactInfo {
                     name,
                     phone_numbers,
@@ -412,17 +420,19 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
             .body_ranges
             .iter()
             .filter_map(|br| {
-                if let Some(signal_rs_protos::data_message::body_range::AssociatedValue::MentionAci(
-                    ref aci,
-                )) = br.associated_value
+                if let Some(
+                    signal_rs_protos::data_message::body_range::AssociatedValue::MentionAci(
+                        ref aci,
+                    ),
+                ) = br.associated_value
                 {
-                    uuid::Uuid::parse_str(aci).ok().map(|uuid| {
-                        crate::content::MentionInfo {
+                    uuid::Uuid::parse_str(aci)
+                        .ok()
+                        .map(|uuid| crate::content::MentionInfo {
                             uuid,
                             start: br.start.unwrap_or(0),
                             length: br.length.unwrap_or(0),
-                        }
-                    })
+                        })
                 } else {
                     None
                 }
@@ -452,13 +462,15 @@ impl<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + P
     /// Parse a protobuf SyncMessage into a SignalContent.
     fn parse_sync_message(sm: &signal_rs_protos::SyncMessage) -> Result<SignalContent> {
         let kind = if let Some(ref sent) = sm.sent {
-            let destination = sent.destination_service_id.as_ref().and_then(|s| {
-                uuid::Uuid::parse_str(s).ok().map(ServiceId::aci)
-            });
+            let destination = sent
+                .destination_service_id
+                .as_ref()
+                .and_then(|s| uuid::Uuid::parse_str(s).ok().map(ServiceId::aci));
             let timestamp = sent.timestamp.unwrap_or(0);
-            let content = sent.message.as_ref().map(|dm| {
-                Box::new(Self::parse_data_message(dm, timestamp))
-            });
+            let content = sent
+                .message
+                .as_ref()
+                .map(|dm| Box::new(Self::parse_data_message(dm, timestamp)));
             SyncKind::SentTranscript {
                 destination,
                 timestamp,

@@ -17,36 +17,37 @@
 //! - [`sender_key`] - Sender key distribution types
 //! - [`stores`] - Protocol store traits for persistence
 
+pub mod address;
 pub mod error;
-pub mod types;
 pub mod identity;
 pub mod keys;
-pub mod address;
-pub mod session;
 pub mod message;
 pub mod sealed_sender;
 pub mod sender_key;
+pub mod session;
 pub mod stores;
+pub mod types;
 
 // Re-export key types at the crate root for convenience.
+pub use address::ProtocolAddress;
 pub use error::ProtocolError;
-pub use types::{DeviceId, ServiceId, ServiceIdKind};
 pub use identity::{IdentityKey, IdentityKeyPair, TrustLevel};
 pub use keys::{
-    KyberPreKeyId, KyberPreKeyRecord, PreKeyBundle, PreKeyId, PreKeyRecord, SignedPreKeyId,
-    SignedPreKeyRecord, generate_registration_id, generate_pre_keys, generate_signed_pre_key,
-    generate_kyber_pre_key, PREKEY_BATCH_SIZE, PREKEY_MAXIMUM_ID,
+    KyberPreKeyId, KyberPreKeyRecord, PREKEY_BATCH_SIZE, PREKEY_MAXIMUM_ID, PreKeyBundle, PreKeyId,
+    PreKeyRecord, SignedPreKeyId, SignedPreKeyRecord, generate_kyber_pre_key, generate_pre_keys,
+    generate_registration_id, generate_signed_pre_key,
 };
-pub use address::ProtocolAddress;
-pub use session::SessionRecord;
-pub use message::{WireSignalMessage, WirePreKeySignalMessage, WireSenderKeyMessage, SIGNAL_MESSAGE_VERSION};
+pub use message::{
+    SIGNAL_MESSAGE_VERSION, WirePreKeySignalMessage, WireSenderKeyMessage, WireSignalMessage,
+};
 pub use sealed_sender::{
-    seal as seal_sealed_sender, unseal as unseal_sealed_sender,
-    validate_certificate_expiry, validate_certificate_sender,
-    SenderCertificate, UnidentifiedAccessMode, UnsealedMessage,
+    SenderCertificate, UnidentifiedAccessMode, UnsealedMessage, seal as seal_sealed_sender,
+    unseal as unseal_sealed_sender, validate_certificate_expiry, validate_certificate_sender,
 };
 pub use sender_key::SenderKeyRecord;
+pub use session::SessionRecord;
 pub use stores::{
     IdentityKeyStore, KyberPreKeyStore, PreKeyStore, SenderKeyStore, SessionStore,
     SignedPreKeyStore,
 };
+pub use types::{DeviceId, ServiceId, ServiceIdKind};

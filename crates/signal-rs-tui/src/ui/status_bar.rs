@@ -1,9 +1,9 @@
 use ratatui::{
+    Frame,
     layout::{Constraint, Direction, Layout, Rect},
     style::Style,
     text::{Line, Span},
     widgets::Paragraph,
-    Frame,
 };
 
 use super::theme;
@@ -38,10 +38,7 @@ fn render_status_line(frame: &mut Frame, area: Rect, state: &AppState) {
     };
 
     let unread = if state.unread_total > 0 {
-        Span::styled(
-            format!(" {} unread ", state.unread_total),
-            theme::accent(),
-        )
+        Span::styled(format!(" {} unread ", state.unread_total), theme::accent())
     } else {
         Span::raw("")
     };
@@ -54,10 +51,7 @@ fn render_status_line(frame: &mut Frame, area: Rect, state: &AppState) {
             ChatMode::Composing => ("composing", theme::accent()),
             ChatMode::Navigating => ("navigating", theme::warning()),
         };
-        vec![
-            sep.clone(),
-            Span::styled(format!(" {label} "), style),
-        ]
+        vec![sep.clone(), Span::styled(format!(" {label} "), style)]
     } else {
         vec![]
     };
@@ -89,7 +83,12 @@ fn render_hints_line(frame: &mut Frame, area: Rect, state: &AppState) {
         spans.push(Span::styled(format!(" {desc}"), theme::dim()));
     }
 
-    let line = Line::from(vec![Span::raw(" ")].into_iter().chain(spans).collect::<Vec<_>>());
+    let line = Line::from(
+        vec![Span::raw(" ")]
+            .into_iter()
+            .chain(spans)
+            .collect::<Vec<_>>(),
+    );
     let widget = Paragraph::new(line).style(Style::default().bg(theme::STATUS_BAR_BG));
     frame.render_widget(widget, area);
 }

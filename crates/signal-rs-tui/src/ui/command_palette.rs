@@ -1,14 +1,14 @@
 use ratatui::{
+    Frame,
     layout::Rect,
     style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, BorderType, Borders, Clear, Paragraph},
-    Frame,
 };
 
 use super::theme;
-use crate::state::app_state::COMMANDS;
 use crate::state::AppState;
+use crate::state::app_state::COMMANDS;
 
 /// Render the command palette popup above the input area.
 pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {

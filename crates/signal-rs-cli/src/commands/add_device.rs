@@ -11,7 +11,9 @@ pub async fn execute(_args: AddDeviceArgs) -> Result<()> {
 
     use signal_rs_manager::manager::SignalManager;
 
-    let uri = manager.add_device_link().await
+    let uri = manager
+        .add_device_link()
+        .await
         .map_err(|e| color_eyre::eyre::eyre!("failed to add device: {e}"))?;
 
     eprintln!("Device link URI: {uri}");

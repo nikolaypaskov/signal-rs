@@ -48,7 +48,9 @@ impl signal_rs_protocol::stores::IdentityKeyStore for Database {
                 [KEY_IDENTITY_KEY_PAIR],
                 |row| row.get(0),
             )
-            .map_err(|e| ProtocolError::StorageError(format!("failed to load identity key pair: {e}")))?;
+            .map_err(|e| {
+                ProtocolError::StorageError(format!("failed to load identity key pair: {e}"))
+            })?;
 
         IdentityKeyPair::from_bytes(&bytes)
     }
@@ -62,7 +64,9 @@ impl signal_rs_protocol::stores::IdentityKeyStore for Database {
                 [KEY_REGISTRATION_ID],
                 |row| row.get(0),
             )
-            .map_err(|e| ProtocolError::StorageError(format!("failed to load registration id: {e}")))?;
+            .map_err(|e| {
+                ProtocolError::StorageError(format!("failed to load registration id: {e}"))
+            })?;
 
         Ok(id as u32)
     }
@@ -218,7 +222,10 @@ impl Database {
     }
 
     /// Get the trust level for a stored identity.
-    pub fn get_identity_trust_level(&self, address: &str) -> crate::error::Result<Option<TrustLevel>> {
+    pub fn get_identity_trust_level(
+        &self,
+        address: &str,
+    ) -> crate::error::Result<Option<TrustLevel>> {
         let result: Option<i64> = self
             .conn()
             .query_row(
@@ -299,6 +306,9 @@ mod tests {
         let loaded = db.get_identity(&addr).unwrap();
         assert_eq!(loaded.as_ref(), Some(&remote_key));
 
-        assert!(db.is_trusted_identity(&addr, &remote_key, TrustLevel::TrustedUnverified).unwrap());
+        assert!(
+            db.is_trusted_identity(&addr, &remote_key, TrustLevel::TrustedUnverified)
+                .unwrap()
+        );
     }
 }

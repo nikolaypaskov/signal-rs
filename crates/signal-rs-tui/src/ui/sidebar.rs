@@ -1,14 +1,14 @@
 use ratatui::{
+    Frame,
     layout::Rect,
     style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, List, ListItem, ListState},
-    Frame,
 };
 
 use super::theme;
-use crate::state::app_state::FocusedPanel;
 use crate::state::AppState;
+use crate::state::app_state::FocusedPanel;
 
 /// Render the conversation sidebar.
 pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
@@ -78,7 +78,10 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
 
             // Preview line
             let preview_span = Span::styled(
-                format!("  {}", truncate_str(&conv.last_message, inner_width.saturating_sub(2))),
+                format!(
+                    "  {}",
+                    truncate_str(&conv.last_message, inner_width.saturating_sub(2))
+                ),
                 theme::secondary(),
             );
 
@@ -86,12 +89,10 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
         })
         .collect();
 
-    let header_line = Line::from(vec![
-        Span::styled(
-            format!(" Conversations ({}) ", state.conversations.len()),
-            theme::secondary(),
-        ),
-    ]);
+    let header_line = Line::from(vec![Span::styled(
+        format!(" Conversations ({}) ", state.conversations.len()),
+        theme::secondary(),
+    )]);
 
     let border_style = if state.focused_panel == FocusedPanel::Sidebar {
         theme::focused_border()

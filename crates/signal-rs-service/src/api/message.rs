@@ -127,9 +127,9 @@ pub struct IncomingEnvelopeEntity {
 impl IncomingEnvelopeEntity {
     /// Decode the base64-encoded content field into raw bytes.
     pub fn content_bytes(&self) -> Option<Vec<u8>> {
-        self.content.as_ref().and_then(|c| {
-            base64::engine::general_purpose::STANDARD.decode(c).ok()
-        })
+        self.content
+            .as_ref()
+            .and_then(|c| base64::engine::general_purpose::STANDARD.decode(c).ok())
     }
 }
 

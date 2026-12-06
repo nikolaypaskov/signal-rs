@@ -95,8 +95,5 @@ pub fn unfocused_border() -> Style {
 // ── Helpers ────────────────────────────────────────────────────────────
 
 pub fn horizontal_separator(width: u16) -> Line<'static> {
-    Line::from(Span::styled(
-        "─".repeat(width as usize),
-        separator_style(),
-    ))
+    Line::from(Span::styled("─".repeat(width as usize), separator_style()))
 }

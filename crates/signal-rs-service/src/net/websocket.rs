@@ -10,15 +10,15 @@
 //! - Provisioning:    `wss://chat.signal.org/v1/websocket/provisioning/`
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use futures::stream::{SplitSink, SplitStream};
 use futures::{SinkExt, StreamExt};
 use prost::Message;
 use tokio::net::TcpStream;
-use tokio::sync::{mpsc, oneshot, Mutex};
+use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
@@ -229,16 +229,13 @@ async fn connect_once(
             Ok(ws_stream)
         }
         Ok(Err(e)) => Err(ServiceError::WebSocket(format!("connection failed: {e}"))),
-        Err(_) => Err(ServiceError::WebSocket(
-            "connection timed out".to_string(),
-        )),
+        Err(_) => Err(ServiceError::WebSocket("connection timed out".to_string())),
     }
 }
 
 /// Calculate the backoff delay for a given attempt number.
 fn backoff_delay(attempt: u32) -> Duration {
-    let delay = RECONNECT_BASE_DELAY
-        .saturating_mul(1u32.checked_shl(attempt).unwrap_or(u32::MAX));
+    let delay = RECONNECT_BASE_DELAY.saturating_mul(1u32.checked_shl(attempt).unwrap_or(u32::MAX));
     delay.min(RECONNECT_MAX_DELAY)
 }
 
@@ -257,10 +254,7 @@ impl SignalWebSocket {
     /// If credentials are provided, an `Authorization: Basic` header is included
     /// in the WebSocket upgrade request (this is how Signal-Server authenticates).
     /// The initial connection uses a 30-second timeout.
-    pub async fn connect(
-        url: &str,
-        credentials: Option<&ServiceCredentials>,
-    ) -> Result<Self> {
+    pub async fn connect(url: &str, credentials: Option<&ServiceCredentials>) -> Result<Self> {
         let authenticated = credentials.is_some();
         debug!(url = %url, authenticated, "connecting WebSocket");
 
@@ -385,10 +379,8 @@ impl SignalWebSocket {
 
     /// Gracefully close the WebSocket connection.
     pub async fn close(&self) -> Result<()> {
-        self.state.store(
-            WebSocketState::Disconnecting.as_u8(),
-            Ordering::SeqCst,
-        );
+        self.state
+            .store(WebSocketState::Disconnecting.as_u8(), Ordering::SeqCst);
         // Drop the write channel; the background task will detect this and shut down
         drop(self.write_tx.clone());
         Ok(())
@@ -398,10 +390,7 @@ impl SignalWebSocket {
     fn build_request(
         url: &str,
         credentials: Option<&ServiceCredentials>,
-    ) -> std::result::Result<
-        tokio_tungstenite::tungstenite::http::Request<()>,
-        ServiceError,
-    > {
+    ) -> std::result::Result<tokio_tungstenite::tungstenite::http::Request<()>, ServiceError> {
         use base64::Engine as _;
         use tokio_tungstenite::tungstenite::client::IntoClientRequest;
         use tokio_tungstenite::tungstenite::http::HeaderValue;
@@ -413,8 +402,8 @@ impl SignalWebSocket {
         if let Some(creds) = credentials
             && let (Some(username), Some(password)) = (creds.username(), creds.password.as_ref())
         {
-            let auth_value = base64::engine::general_purpose::STANDARD
-                .encode(format!("{username}:{password}"));
+            let auth_value =
+                base64::engine::general_purpose::STANDARD.encode(format!("{username}:{password}"));
             request.headers_mut().insert(
                 "Authorization",
                 HeaderValue::from_str(&format!("Basic {auth_value}"))
@@ -447,9 +436,9 @@ impl SignalWebSocket {
             state.store(WebSocketState::Connected.as_u8(), Ordering::SeqCst);
 
             // Run the connection loop; returns when the connection drops.
-            let disconnect_reason = Self::connection_loop(
-                &mut write, &mut read, &mut write_rx, &incoming_tx, &pending,
-            ).await;
+            let disconnect_reason =
+                Self::connection_loop(&mut write, &mut read, &mut write_rx, &incoming_tx, &pending)
+                    .await;
 
             // Clean up the old write side.
             let _ = write.close().await;
@@ -539,7 +528,10 @@ impl SignalWebSocket {
             }
 
             if !reconnected {
-                warn!("exhausted all {} reconnection attempts", MAX_RECONNECT_ATTEMPTS);
+                warn!(
+                    "exhausted all {} reconnection attempts",
+                    MAX_RECONNECT_ATTEMPTS
+                );
                 state.store(WebSocketState::Disconnected.as_u8(), Ordering::SeqCst);
                 break;
             }

@@ -12,7 +12,9 @@ pub const CURRENT_VERSION: u32 = 3;
 /// Each entry is `(version, sql_statements)`. The SQL in version 1 creates the
 /// full schema corresponding to signal-cli's AccountDatabase at version 28.
 pub const MIGRATIONS: &[(u32, &str)] = &[
-    (1, r#"
+    (
+        1,
+        r#"
 -- =========================================================================
 -- signal-rs-store schema v1
 -- Based on signal-cli AccountDatabase schema version 28
@@ -223,8 +225,11 @@ CREATE TABLE thread (
 ) STRICT;
 
 CREATE INDEX idx_thread_last_message ON thread (last_message_timestamp DESC);
-"#),
-    (2, r#"
+"#,
+    ),
+    (
+        2,
+        r#"
 -- =========================================================================
 -- signal-rs-store schema v2
 -- Add expires_at column for disappearing messages
@@ -233,8 +238,11 @@ CREATE INDEX idx_thread_last_message ON thread (last_message_timestamp DESC);
 ALTER TABLE message ADD COLUMN expires_at INTEGER;
 
 CREATE INDEX idx_message_expires_at ON message (expires_at) WHERE expires_at IS NOT NULL;
-"#),
-    (3, r#"
+"#,
+    ),
+    (
+        3,
+        r#"
 -- =========================================================================
 -- signal-rs-store schema v3
 -- Reactions, mentions, call log, edit history, FTS5
@@ -292,5 +300,6 @@ CREATE TRIGGER message_fts_update AFTER UPDATE OF body ON message BEGIN
     INSERT INTO message_fts(message_fts, rowid, body) VALUES('delete', old._id, old.body);
     INSERT INTO message_fts(rowid, body) VALUES (new._id, new.body);
 END;
-"#),
+"#,
+    ),
 ];

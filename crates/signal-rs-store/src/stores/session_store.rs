@@ -47,11 +47,14 @@ impl signal_rs_protocol::stores::SessionStore for Database {
                  VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT(account_id_type, address, device_id) DO UPDATE SET
                      record = excluded.record",
-                rusqlite::params![ACCOUNT_ID_TYPE_ACI, address_str, device_id, record.serialize_to_vec()],
+                rusqlite::params![
+                    ACCOUNT_ID_TYPE_ACI,
+                    address_str,
+                    device_id,
+                    record.serialize_to_vec()
+                ],
             )
-            .map_err(|e| {
-                ProtocolError::StorageError(format!("failed to store session: {e}"))
-            })?;
+            .map_err(|e| ProtocolError::StorageError(format!("failed to store session: {e}")))?;
         Ok(())
     }
 
@@ -66,9 +69,7 @@ impl signal_rs_protocol::stores::SessionStore for Database {
                  WHERE account_id_type = ?1 AND address = ?2 AND device_id = ?3",
                 rusqlite::params![ACCOUNT_ID_TYPE_ACI, address_str, device_id],
             )
-            .map_err(|e| {
-                ProtocolError::StorageError(format!("failed to delete session: {e}"))
-            })?;
+            .map_err(|e| ProtocolError::StorageError(format!("failed to delete session: {e}")))?;
         Ok(())
     }
 
@@ -137,7 +138,10 @@ mod tests {
 
         // Store and load.
         db.store_session(&addr, &record).unwrap();
-        let loaded = db.load_session(&addr).unwrap().expect("session should exist");
+        let loaded = db
+            .load_session(&addr)
+            .unwrap()
+            .expect("session should exist");
         assert_eq!(loaded.serialize_to_vec(), record.serialize_to_vec());
 
         // Delete.

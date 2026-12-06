@@ -17,15 +17,26 @@ pub async fn execute(args: RemoteDeleteArgs) -> Result<()> {
 
     use signal_rs_manager::manager::SignalManager;
 
-    let recipients: Vec<_> = args.recipient.iter().map(|s| super::parse_recipient(s)).collect();
+    let recipients: Vec<_> = args
+        .recipient
+        .iter()
+        .map(|s| super::parse_recipient(s))
+        .collect();
 
     if recipients.is_empty() && args.group_id.is_none() {
-        return Err(color_eyre::eyre::eyre!("no recipients specified. Use --recipient or --group-id."));
+        return Err(color_eyre::eyre::eyre!(
+            "no recipients specified. Use --recipient or --group-id."
+        ));
     }
 
-    let result = manager.send_remote_delete(&recipients, args.target_timestamp).await
+    let result = manager
+        .send_remote_delete(&recipients, args.target_timestamp)
+        .await
         .map_err(|e| color_eyre::eyre::eyre!("failed to send remote delete: {e}"))?;
 
-    eprintln!("Remote delete sent for message {} (timestamp: {}).", args.target_timestamp, result.timestamp);
+    eprintln!(
+        "Remote delete sent for message {} (timestamp: {}).",
+        args.target_timestamp, result.timestamp
+    );
     Ok(())
 }

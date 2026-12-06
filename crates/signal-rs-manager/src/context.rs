@@ -11,19 +11,19 @@ use signal_rs_service::credentials::ServiceCredentials;
 use signal_rs_service::net::connection::ConnectionManager;
 use signal_rs_store::Database;
 
-use crate::helpers::send::SendHelper;
-use crate::helpers::receive::ReceiveHelper;
-use crate::helpers::group::GroupHelper;
-use crate::helpers::contact::ContactHelper;
-use crate::helpers::profile::ProfileHelper;
-use crate::helpers::pre_key::PreKeyHelper;
-use crate::helpers::identity::IdentityHelper;
 use crate::helpers::attachment::AttachmentHelper;
+use crate::helpers::contact::ContactHelper;
+use crate::helpers::group::GroupHelper;
+use crate::helpers::identity::IdentityHelper;
+use crate::helpers::pin::PinHelper;
+use crate::helpers::pre_key::PreKeyHelper;
+use crate::helpers::profile::ProfileHelper;
+use crate::helpers::receive::ReceiveHelper;
+use crate::helpers::recipient::RecipientHelper;
+use crate::helpers::send::SendHelper;
 use crate::helpers::sticker::StickerHelper;
 use crate::helpers::storage::StorageHelper;
 use crate::helpers::sync::SyncHelper;
-use crate::helpers::recipient::RecipientHelper;
-use crate::helpers::pin::PinHelper;
 use crate::helpers::unidentified_access::UnidentifiedAccessHelper;
 
 /// The shared context for all manager operations.
@@ -41,7 +41,6 @@ pub struct Context {
     pub service: ConnectionManager,
 
     // -- Lazily-initialized helpers -----------------------------------------
-
     /// Send helper (message encryption and delivery).
     send_helper: OnceLock<SendHelper>,
 
@@ -87,11 +86,7 @@ pub struct Context {
 
 impl Context {
     /// Create a new context with the given dependencies (authenticated).
-    pub fn new(
-        config: ServiceConfig,
-        store: Database,
-        service: ConnectionManager,
-    ) -> Self {
+    pub fn new(config: ServiceConfig, store: Database, service: ConnectionManager) -> Self {
         Self {
             config,
             store,

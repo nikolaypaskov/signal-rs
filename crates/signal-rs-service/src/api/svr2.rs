@@ -17,8 +17,8 @@
 //! and the enclave, independent of TLS. The attestation step (SGX DCAP)
 //! verifies that the enclave is running the expected code (MREnclave).
 
-use futures::stream::StreamExt;
 use futures::SinkExt;
+use futures::stream::StreamExt;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, info, warn};
 
@@ -152,11 +152,7 @@ impl<'a> Svr2Api<'a> {
     ///
     /// The master key is stored in the enclave and can be retrieved later
     /// with the correct PIN (up to `DEFAULT_MAX_TRIES` attempts).
-    pub async fn backup(
-        &self,
-        pin: &str,
-        master_key: &[u8],
-    ) -> Result<Svr2BackupResponse> {
+    pub async fn backup(&self, pin: &str, master_key: &[u8]) -> Result<Svr2BackupResponse> {
         debug!("SVR2 backup requested");
 
         if master_key.len() != 32 {
@@ -260,19 +256,16 @@ impl<'a> Svr2Api<'a> {
                 .perform_svr2_request(&ws_url, &auth, &request_payload)
                 .await
             {
-                Ok(response) => {
-                    match parse_delete_response(&response) {
-                        Ok(result) => {
-                            info!(mrenclave = %mrenclave, "SVR2 delete completed: {:?}", result);
-                            last_result = result;
-                        }
-                        Err(e) => {
-                            warn!(mrenclave = %mrenclave, error = %e, "SVR2 delete: parse failed");
-                            last_result =
-                                Svr2DeleteResponse::ApplicationError(format!("{e}"));
-                        }
+                Ok(response) => match parse_delete_response(&response) {
+                    Ok(result) => {
+                        info!(mrenclave = %mrenclave, "SVR2 delete completed: {:?}", result);
+                        last_result = result;
                     }
-                }
+                    Err(e) => {
+                        warn!(mrenclave = %mrenclave, error = %e, "SVR2 delete: parse failed");
+                        last_result = Svr2DeleteResponse::ApplicationError(format!("{e}"));
+                    }
+                },
                 Err(e) => {
                     warn!(mrenclave = %mrenclave, error = %e, "SVR2 delete: connection failed");
                     last_result = Svr2DeleteResponse::NetworkError(format!("{e}"));
@@ -298,9 +291,9 @@ impl<'a> Svr2Api<'a> {
         request_payload: &[u8],
     ) -> Result<Vec<u8>> {
         use base64::Engine as _;
+        use tokio_tungstenite::tungstenite::Message;
         use tokio_tungstenite::tungstenite::client::IntoClientRequest;
         use tokio_tungstenite::tungstenite::http::HeaderValue;
-        use tokio_tungstenite::tungstenite::Message;
 
         // Build the WebSocket request with Basic auth
         let mut request = ws_url
@@ -342,31 +335,31 @@ impl<'a> Svr2Api<'a> {
             }
         };
 
-        debug!(len = attestation_msg.len(), "received SVR2 attestation message");
+        debug!(
+            len = attestation_msg.len(),
+            "received SVR2 attestation message"
+        );
 
         // Step 2: Extract the enclave's static public key from the attestation
         let enclave_public_key = extract_enclave_public_key(&attestation_msg)?;
         debug!("extracted SVR2 enclave public key");
 
         // Step 3: Perform the Noise_NK handshake
-        let mut noise = snow::Builder::new(
-            NOISE_PATTERN
-                .parse()
-                .map_err(|e| ServiceError::InvalidResponse(format!("invalid Noise pattern: {e}")))?,
-        )
-        .remote_public_key(&enclave_public_key)
-        .build_initiator()
-        .map_err(|e| {
-            ServiceError::InvalidResponse(format!("failed to build Noise initiator: {e}"))
-        })?;
+        let mut noise =
+            snow::Builder::new(NOISE_PATTERN.parse().map_err(|e| {
+                ServiceError::InvalidResponse(format!("invalid Noise pattern: {e}"))
+            })?)
+            .remote_public_key(&enclave_public_key)
+            .build_initiator()
+            .map_err(|e| {
+                ServiceError::InvalidResponse(format!("failed to build Noise initiator: {e}"))
+            })?;
 
         // Send the Noise handshake initiation (-> e, es)
         let mut handshake_msg = vec![0u8; 96];
-        let len = noise
-            .write_message(&[], &mut handshake_msg)
-            .map_err(|e| {
-                ServiceError::InvalidResponse(format!("Noise handshake write failed: {e}"))
-            })?;
+        let len = noise.write_message(&[], &mut handshake_msg).map_err(|e| {
+            ServiceError::InvalidResponse(format!("Noise handshake write failed: {e}"))
+        })?;
         handshake_msg.truncate(len);
 
         ws_stream
@@ -396,7 +389,10 @@ impl<'a> Svr2Api<'a> {
             }
         };
 
-        debug!(len = handshake_response.len(), "received SVR2 handshake response");
+        debug!(
+            len = handshake_response.len(),
+            "received SVR2 handshake response"
+        );
 
         let mut payload = vec![0u8; 256];
         let _payload_len = noise
@@ -458,7 +454,10 @@ impl<'a> Svr2Api<'a> {
             })?;
         decrypted.truncate(dec_len);
 
-        debug!(len = decrypted.len(), "received and decrypted SVR2 response");
+        debug!(
+            len = decrypted.len(),
+            "received and decrypted SVR2 response"
+        );
 
         Ok(decrypted)
     }
@@ -535,12 +534,13 @@ fn try_extract_key_from_protobuf(data: &[u8]) -> Option<[u8; 32]> {
     }
 
     if let Some(evidence) = evidence
-        && evidence.len() >= 32 {
-            let key_offset = evidence.len() - 32;
-            let mut key = [0u8; 32];
-            key.copy_from_slice(&evidence[key_offset..]);
-            return Some(key);
-        }
+        && evidence.len() >= 32
+    {
+        let key_offset = evidence.len() - 32;
+        let mut key = [0u8; 32];
+        key.copy_from_slice(&evidence[key_offset..]);
+        return Some(key);
+    }
 
     None
 }
@@ -666,8 +666,7 @@ fn parse_restore_response(data: &[u8]) -> Result<Svr2RestoreResponse> {
                     "SVR2 restore success response too short".to_string(),
                 ));
             }
-            let key_len =
-                u32::from_be_bytes([data[1], data[2], data[3], data[4]]) as usize;
+            let key_len = u32::from_be_bytes([data[1], data[2], data[3], data[4]]) as usize;
             if data.len() < 5 + key_len {
                 return Err(ServiceError::InvalidResponse(
                     "SVR2 restore: master key extends past response".to_string(),
@@ -737,11 +736,9 @@ fn parse_delete_response(data: &[u8]) -> Result<Svr2DeleteResponse> {
             };
             Ok(Svr2DeleteResponse::ApplicationError(msg))
         }
-        status => {
-            Ok(Svr2DeleteResponse::ApplicationError(format!(
-                "unexpected SVR2 delete status: {status}"
-            )))
-        }
+        status => Ok(Svr2DeleteResponse::ApplicationError(format!(
+            "unexpected SVR2 delete status: {status}"
+        ))),
     }
 }
 
@@ -831,7 +828,9 @@ mod tests {
         let mut data = vec![SVR2_STATUS_SERVER_ERROR];
         data.extend_from_slice(b"something went wrong");
         let result = parse_backup_response(&data).unwrap();
-        assert!(matches!(result, Svr2BackupResponse::ApplicationError(msg) if msg.contains("something")));
+        assert!(
+            matches!(result, Svr2BackupResponse::ApplicationError(msg) if msg.contains("something"))
+        );
     }
 
     #[test]

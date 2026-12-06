@@ -1,11 +1,11 @@
 use std::path::PathBuf;
 
 use ratatui::{
+    Frame,
     layout::{Alignment, Constraint, Direction, Layout},
     style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, BorderType, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
-    Frame,
 };
 
 use super::theme;
@@ -67,14 +67,13 @@ pub fn render(frame: &mut Frame, state: &AppState) {
 
     // Header: current directory path.
     let path_str = fp.current_dir.display().to_string();
-    let header = Paragraph::new(Line::from(Span::styled(path_str, theme::accent())))
-        .block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .title(" Select File ")
-                .border_style(theme::separator_style()),
-        );
+    let header = Paragraph::new(Line::from(Span::styled(path_str, theme::accent()))).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .title(" Select File ")
+            .border_style(theme::separator_style()),
+    );
     frame.render_widget(header, header_area);
 
     // File list.

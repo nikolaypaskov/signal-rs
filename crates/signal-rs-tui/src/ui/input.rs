@@ -1,15 +1,15 @@
 use ratatui::{
+    Frame,
     layout::{Constraint, Direction, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
     widgets::Paragraph,
-    Frame,
 };
 use unicode_width::UnicodeWidthStr;
 
 use super::theme;
-use crate::state::app_state::ChatMode;
 use crate::state::AppState;
+use crate::state::app_state::ChatMode;
 
 /// Render the message input area.
 pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
@@ -77,8 +77,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
             lines.push(Line::from(Span::styled(att_text, theme::accent())));
         }
 
-        let context_widget =
-            Paragraph::new(lines).style(Style::default().bg(theme::CONTEXT_BG));
+        let context_widget = Paragraph::new(lines).style(Style::default().bg(theme::CONTEXT_BG));
         frame.render_widget(context_widget, ctx_area);
     }
 

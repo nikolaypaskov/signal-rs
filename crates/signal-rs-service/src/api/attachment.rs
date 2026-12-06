@@ -84,7 +84,11 @@ impl<'a> AttachmentApi<'a> {
             "uploading attachment"
         );
         self.http
-            .put_bytes(&form.signed_upload_location, data, "application/octet-stream")
+            .put_bytes(
+                &form.signed_upload_location,
+                data,
+                "application/octet-stream",
+            )
             .await
     }
 
@@ -133,7 +137,11 @@ impl<'a> AttachmentApi<'a> {
             "uploading sticker pack"
         );
         self.http
-            .put_bytes(&form.signed_upload_location, data, "application/octet-stream")
+            .put_bytes(
+                &form.signed_upload_location,
+                data,
+                "application/octet-stream",
+            )
             .await?;
         Ok(form.key.clone())
     }

@@ -15,11 +15,14 @@ pub struct GetStickerArgs {
 pub async fn execute(args: GetStickerArgs) -> Result<()> {
     let _manager = super::load_manager(None, None, None)?;
 
-    let output_path = args.output.unwrap_or_else(|| {
-        format!("sticker-{}-{}.webp", args.pack_id, args.sticker_id)
-    });
+    let output_path = args
+        .output
+        .unwrap_or_else(|| format!("sticker-{}-{}.webp", args.pack_id, args.sticker_id));
 
-    eprintln!("Downloading sticker {} from pack {} to {}...", args.sticker_id, args.pack_id, output_path);
+    eprintln!(
+        "Downloading sticker {} from pack {} to {}...",
+        args.sticker_id, args.pack_id, output_path
+    );
     // Sticker download requires the attachment API with CDN access.
     eprintln!("get-sticker: download requires service integration (CDN access)");
 

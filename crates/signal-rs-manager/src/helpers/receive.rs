@@ -123,12 +123,9 @@ impl ReceiveHelper {
         envelope_bytes: &[u8],
     ) -> Result<Option<(Message, Option<PendingDeliveryReceipt>)>> {
         // Step 1: Deserialize the Envelope protobuf
-        let envelope = signal_rs_protos::Envelope::decode(envelope_bytes)
-            .map_err(|e| {
-                crate::error::ManagerError::Other(format!(
-                    "failed to decode Envelope protobuf: {e}"
-                ))
-            })?;
+        let envelope = signal_rs_protos::Envelope::decode(envelope_bytes).map_err(|e| {
+            crate::error::ManagerError::Other(format!("failed to decode Envelope protobuf: {e}"))
+        })?;
 
         let envelope_type = envelope.r#type.unwrap_or(0);
         let timestamp = envelope.timestamp.unwrap_or(0);
@@ -182,7 +179,11 @@ impl ReceiveHelper {
             }
         } else {
             // Normal envelope: source_service_id is in the envelope header
-            let source = envelope.source_service_id.as_deref().unwrap_or_default().to_string();
+            let source = envelope
+                .source_service_id
+                .as_deref()
+                .unwrap_or_default()
+                .to_string();
             let content = match envelope.content {
                 Some(ref c) => c.clone(),
                 None => return Ok(None),
@@ -200,22 +201,20 @@ impl ReceiveHelper {
         // Step 2.5: Check if the sender is blocked
         if !source_uuid_str.is_empty()
             && let Ok(Some(sender_recipient)) = db.get_recipient_by_aci(&source_uuid_str)
-                && sender_recipient.blocked {
-                    debug!(
-                        source = %source_uuid_str,
-                        "dropping message from blocked sender"
-                    );
-                    return Ok(None);
-                }
+            && sender_recipient.blocked
+        {
+            debug!(
+                source = %source_uuid_str,
+                "dropping message from blocked sender"
+            );
+            return Ok(None);
+        }
 
         // Step 3: Strip content padding and parse the Content protobuf
         let unpadded = signal_rs_service::content::strip_content_padding(content_bytes.as_slice());
-        let content = signal_rs_protos::Content::decode(unpadded)
-            .map_err(|e| {
-                crate::error::ManagerError::Other(format!(
-                    "failed to decode Content protobuf: {e}"
-                ))
-            })?;
+        let content = signal_rs_protos::Content::decode(unpadded).map_err(|e| {
+            crate::error::ManagerError::Other(format!("failed to decode Content protobuf: {e}"))
+        })?;
 
         // Step 4: Route to the appropriate handler based on Content fields
 
@@ -231,7 +230,9 @@ impl ReceiveHelper {
 
                 // Look up the sender recipient to find the original message
                 if let Ok(sender) = db.get_or_create_recipient(&sender_uuid.to_string()) {
-                    if let Ok(Some(original)) = db.get_message_by_timestamp_and_sender(target_ts as i64, sender.id) {
+                    if let Ok(Some(original)) =
+                        db.get_message_by_timestamp_and_sender(target_ts as i64, sender.id)
+                    {
                         if let Err(e) = db.update_message_body(original.id, new_body) {
                             warn!(error = %e, "failed to update message body for edit");
                         } else {
@@ -249,16 +250,17 @@ impl ReceiveHelper {
             // Check if the group is blocked (for group messages)
             if let Some(ref gv2) = data_message.group_v2
                 && let Some(ref master_key_bytes) = gv2.master_key
-                    && let Ok(mk) = signal_rs_service::groups::GroupMasterKey::from_bytes(master_key_bytes) {
-                        let group_id = mk.derive_group_id();
-                        if let Ok(Some(group)) = db.get_group_by_group_id(&group_id)
-                            && group.blocked {
-                                debug!(
-                                    "dropping message from blocked group"
-                                );
-                                return Ok(None);
-                            }
-                    }
+                && let Ok(mk) =
+                    signal_rs_service::groups::GroupMasterKey::from_bytes(master_key_bytes)
+            {
+                let group_id = mk.derive_group_id();
+                if let Ok(Some(group)) = db.get_group_by_group_id(&group_id)
+                    && group.blocked
+                {
+                    debug!("dropping message from blocked group");
+                    return Ok(None);
+                }
+            }
 
             let sender_uuid = Uuid::parse_str(&source_uuid_str).unwrap_or(Uuid::nil());
 
@@ -322,35 +324,33 @@ impl ReceiveHelper {
             if let Some(ref sent) = sync_message.sent {
                 // Sync transcript: a message we sent from another device
                 if let Some(ref dest_uuid_str) = sent.destination_service_id
-                    && let Ok(dest_uuid) = Uuid::parse_str(dest_uuid_str) {
-                        let ts = sent.timestamp.unwrap_or(timestamp);
-                        let body = sent
-                            .message
-                            .as_ref()
-                            .and_then(|dm| dm.body.as_deref());
+                    && let Ok(dest_uuid) = Uuid::parse_str(dest_uuid_str)
+                {
+                    let ts = sent.timestamp.unwrap_or(timestamp);
+                    let body = sent.message.as_ref().and_then(|dm| dm.body.as_deref());
 
-                        // Compute expires_at for sync transcript
-                        let expire_timer = sent
-                            .message
-                            .as_ref()
-                            .and_then(|dm| dm.expire_timer)
-                            .unwrap_or(0);
-                        let expires_at = if expire_timer > 0 {
-                            let now_millis = std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .unwrap_or_default()
-                                .as_millis() as i64;
-                            Some(now_millis + (expire_timer as i64) * 1000)
-                        } else {
-                            None
-                        };
+                    // Compute expires_at for sync transcript
+                    let expire_timer = sent
+                        .message
+                        .as_ref()
+                        .and_then(|dm| dm.expire_timer)
+                        .unwrap_or(0);
+                    let expires_at = if expire_timer > 0 {
+                        let now_millis = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_millis() as i64;
+                        Some(now_millis + (expire_timer as i64) * 1000)
+                    } else {
+                        None
+                    };
 
-                        let msg = self
-                            .handle_sync_transcript(db, &dest_uuid, ts, body, expires_at)
-                            .await?;
-                        // No delivery receipt for sync transcripts (they're our own messages)
-                        return Ok(msg.map(|m| (m, None)));
-                    }
+                    let msg = self
+                        .handle_sync_transcript(db, &dest_uuid, ts, body, expires_at)
+                        .await?;
+                    // No delivery receipt for sync transcripts (they're our own messages)
+                    return Ok(msg.map(|m| (m, None)));
+                }
             }
             debug!("sync message processed (no message produced)");
             return Ok(None);
@@ -483,10 +483,7 @@ impl ReceiveHelper {
 
             debug!(
                 emoji,
-                target_author_aci,
-                target_ts,
-                remove,
-                "handling reaction"
+                target_author_aci, target_ts, remove, "handling reaction"
             );
 
             // Find the target message by timestamp. We need the target author's recipient
@@ -511,12 +508,9 @@ impl ReceiveHelper {
                     } else {
                         info!(msg_id = target.id, %sender_uuid, "reaction removed");
                     }
-                } else if let Err(e) = db.add_reaction(
-                    target.id,
-                    &sender_uuid.to_string(),
-                    emoji,
-                    timestamp as i64,
-                ) {
+                } else if let Err(e) =
+                    db.add_reaction(target.id, &sender_uuid.to_string(), emoji, timestamp as i64)
+                {
                     warn!(error = %e, "failed to add reaction");
                 } else {
                     info!(msg_id = target.id, emoji, %sender_uuid, "reaction added");
@@ -554,10 +548,17 @@ impl ReceiveHelper {
 
         // --- Handle stickers ---
         if let Some(ref sticker) = data_message.sticker {
-            let pack_id = sticker.pack_id.as_deref().map(hex::encode).unwrap_or_default();
+            let pack_id = sticker
+                .pack_id
+                .as_deref()
+                .map(hex::encode)
+                .unwrap_or_default();
             let sticker_id = sticker.sticker_id.unwrap_or(0);
             let sticker_emoji = sticker.emoji.as_deref().unwrap_or("");
-            debug!(pack_id, sticker_id, sticker_emoji, "handling sticker message");
+            debug!(
+                pack_id,
+                sticker_id, sticker_emoji, "handling sticker message"
+            );
 
             // Determine the thread (group or 1:1)
             let (thread, group_id_str) = self.resolve_thread(db, sender.id, data_message)?;
@@ -693,9 +694,11 @@ impl ReceiveHelper {
             .attachments
             .iter()
             .map(|att| {
-                att.file_name
-                    .clone()
-                    .unwrap_or_else(|| att.content_type.clone().unwrap_or_else(|| "attachment".into()))
+                att.file_name.clone().unwrap_or_else(|| {
+                    att.content_type
+                        .clone()
+                        .unwrap_or_else(|| "attachment".into())
+                })
             })
             .collect();
 
@@ -766,15 +769,13 @@ impl ReceiveHelper {
                 Ok(None) => {
                     // Auto-create the group so we can store messages for it
                     let dist_id = uuid::Uuid::new_v4();
-                    let db_id = db.insert_group(
-                        &group_id_bytes,
-                        master_key_bytes,
-                        dist_id.as_bytes(),
-                    )?;
-                    db.get_group_by_id(db_id)?
-                        .ok_or_else(|| crate::error::ManagerError::Other(
+                    let db_id =
+                        db.insert_group(&group_id_bytes, master_key_bytes, dist_id.as_bytes())?;
+                    db.get_group_by_id(db_id)?.ok_or_else(|| {
+                        crate::error::ManagerError::Other(
                             "failed to load newly created group".into(),
-                        ))?
+                        )
+                    })?
                 }
                 Err(e) => {
                     warn!(error = %e, "failed to look up group, falling back to 1:1 thread");

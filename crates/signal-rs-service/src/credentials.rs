@@ -114,10 +114,7 @@ mod tests {
         let uuid = Uuid::nil();
         let pair = AuthorizationPair::new(uuid, DeviceId::PRIMARY, "secret");
         assert!(pair.as_header_value().starts_with("Basic "));
-        assert_eq!(
-            pair.username,
-            "00000000-0000-0000-0000-000000000000"
-        );
+        assert_eq!(pair.username, "00000000-0000-0000-0000-000000000000");
     }
 
     #[test]

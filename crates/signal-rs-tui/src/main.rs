@@ -129,8 +129,7 @@ async fn main() -> Result<()> {
 
         // Create the outgoing message channel so the TUI can send messages
         // to the background thread where the manager lives.
-        let (send_tx, send_rx) =
-            tokio::sync::mpsc::unbounded_channel::<app::OutgoingMessage>();
+        let (send_tx, send_rx) = tokio::sync::mpsc::unbounded_channel::<app::OutgoingMessage>();
         app.set_send_channel(send_tx);
 
         spawn_background_receiver(event_tx, send_rx, db_path_clone, passphrase_clone);
@@ -201,10 +200,7 @@ async fn receiver_loop(
         // Load credentials from the database.
         let uuid_str = store.get_kv_string(account_keys::ACI_UUID).ok().flatten();
         let password = store.get_kv_string(account_keys::PASSWORD).ok().flatten();
-        let device_id_str = store
-            .get_kv_string(account_keys::DEVICE_ID)
-            .ok()
-            .flatten();
+        let device_id_str = store.get_kv_string(account_keys::DEVICE_ID).ok().flatten();
 
         let (uuid_str, password) = match (uuid_str, password) {
             (Some(u), Some(p)) => (u, p),
@@ -366,7 +362,9 @@ async fn receiver_loop(
         ));
         reconnect_delay = std::time::Duration::from_secs(2);
 
-        tracing::info!("background receiver: persistent WebSocket connected, entering receive loop");
+        tracing::info!(
+            "background receiver: persistent WebSocket connected, entering receive loop"
+        );
 
         // Receive loop: wait for incoming requests from the persistent
         // WebSocket, or outgoing messages from the TUI.
@@ -511,8 +509,9 @@ async fn fetch_missing_group_data(
             continue;
         }
 
-        let master_key = match signal_rs_service::groups::GroupMasterKey::from_bytes(&group.master_key)
-        {
+        let master_key = match signal_rs_service::groups::GroupMasterKey::from_bytes(
+            &group.master_key,
+        ) {
             Ok(mk) => mk,
             Err(e) => {
                 tracing::debug!(%e, group_id = group.id, "skipping group with invalid master key");

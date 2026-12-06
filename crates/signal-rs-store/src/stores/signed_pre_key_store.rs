@@ -11,10 +11,7 @@ use crate::database::Database;
 const ACCOUNT_ID_TYPE_ACI: i64 = 0;
 
 impl signal_rs_protocol::stores::SignedPreKeyStore for Database {
-    fn get_signed_pre_key(
-        &self,
-        id: SignedPreKeyId,
-    ) -> Result<SignedPreKeyRecord, ProtocolError> {
+    fn get_signed_pre_key(&self, id: SignedPreKeyId) -> Result<SignedPreKeyRecord, ProtocolError> {
         debug!(key_id = id.0, "loading signed pre-key");
         let (public_key, private_key, signature, timestamp): (Vec<u8>, Vec<u8>, Vec<u8>, i64) =
             self.conn()
@@ -25,9 +22,7 @@ impl signal_rs_protocol::stores::SignedPreKeyStore for Database {
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
                 )
                 .map_err(|e| {
-                    ProtocolError::StorageError(format!(
-                        "failed to load signed pre-key {id}: {e}"
-                    ))
+                    ProtocolError::StorageError(format!("failed to load signed pre-key {id}: {e}"))
                 })?;
 
         Ok(SignedPreKeyRecord {
@@ -80,7 +75,11 @@ impl Database {
         id: SignedPreKeyId,
         record: &SignedPreKeyRecord,
     ) -> crate::error::Result<()> {
-        debug!(account_id_type, key_id = id.0, "saving signed pre-key for account type");
+        debug!(
+            account_id_type,
+            key_id = id.0,
+            "saving signed pre-key for account type"
+        );
         self.conn().execute(
             "INSERT INTO signed_pre_key (account_id_type, key_id, public_key, private_key, signature, timestamp)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)

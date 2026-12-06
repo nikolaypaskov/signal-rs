@@ -74,7 +74,10 @@ impl ServiceError {
     /// Returns true for transient errors that may succeed on retry
     /// (network errors and 5xx server errors).
     pub fn is_transient(&self) -> bool {
-        matches!(self, ServiceError::Network(_) | ServiceError::ServerError(_) | ServiceError::Timeout)
+        matches!(
+            self,
+            ServiceError::Network(_) | ServiceError::ServerError(_) | ServiceError::Timeout
+        )
     }
 }
 

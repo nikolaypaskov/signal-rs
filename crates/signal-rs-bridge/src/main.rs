@@ -2,8 +2,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use clap::Parser;
-use color_eyre::eyre::eyre;
 use color_eyre::Result;
+use color_eyre::eyre::eyre;
 use signal_rs_manager::context::Context;
 use signal_rs_manager::helpers::pre_key::PreKeyHelper;
 use signal_rs_manager::manager::{ManagerImpl, SignalManager};
@@ -72,8 +72,7 @@ fn main() -> Result<()> {
     };
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| filter.into()),
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| filter.into()),
         )
         .init();
 
@@ -202,7 +201,10 @@ async fn run(cli: Cli) -> Result<()> {
                 info!(text = %text, "received message from owner");
 
                 // Send read receipt
-                if let Err(e) = manager.send_read_receipt(&sender_recipient, &[msg.timestamp]).await {
+                if let Err(e) = manager
+                    .send_read_receipt(&sender_recipient, &[msg.timestamp])
+                    .await
+                {
                     debug!("failed to send read receipt: {e}");
                 }
 
@@ -253,7 +255,13 @@ async fn run(cli: Cli) -> Result<()> {
                 let chunks = chunk_message(&response, cli.max_message_length);
                 for chunk in &chunks {
                     if let Err(e) = manager
-                        .send_message(std::slice::from_ref(&sender_recipient), chunk, &[], None, &[])
+                        .send_message(
+                            std::slice::from_ref(&sender_recipient),
+                            chunk,
+                            &[],
+                            None,
+                            &[],
+                        )
                         .await
                     {
                         warn!("failed to send response: {e}");
@@ -334,22 +342,20 @@ async fn handle_command(
         "/resume" => {
             if let Some(session_id) = arg {
                 *session_mode = SessionMode::Resume(session_id.to_string());
-                format!("Will resume session: {session_id}\nNext message continues that conversation.")
+                format!(
+                    "Will resume session: {session_id}\nNext message continues that conversation."
+                )
             } else {
                 *session_mode = SessionMode::Continue;
                 "Will continue the most recent session in the working directory.".to_string()
             }
         }
-        "/sessions" => {
-            list_sessions(directory, claude_command).await
-        }
+        "/sessions" => list_sessions(directory, claude_command).await,
         "/status" => {
             let uptime = start_time.elapsed();
             let hours = uptime.as_secs() / 3600;
             let minutes = (uptime.as_secs() % 3600) / 60;
-            let model_str = current_model
-                .as_deref()
-                .unwrap_or("default");
+            let model_str = current_model.as_deref().unwrap_or("default");
             let session_str = match session_mode {
                 SessionMode::Fresh => "fresh (new conversation)".to_string(),
                 SessionMode::Continue => "continue (--continue)".to_string(),
@@ -365,21 +371,18 @@ async fn handle_command(
                 *current_model = Some(name.to_string());
                 format!("Model switched to: {name}")
             } else {
-                let model_str = current_model
-                    .as_deref()
-                    .unwrap_or("default");
+                let model_str = current_model.as_deref().unwrap_or("default");
                 format!("Current model: {model_str}\nUsage: /model <name>")
             }
         }
-        "/help" => {
-            "Bridge commands:\n\
+        "/help" => "Bridge commands:\n\
              /resume [session-id] — resume a session (or latest)\n\
              /sessions — list recent Claude sessions\n\
              /reset — start a fresh conversation\n\
              /model [name] — show or switch model\n\
              /status — show bridge status\n\
-             /help — show this help".to_string()
-        }
+             /help — show this help"
+            .to_string(),
         _ => return false,
     };
 
@@ -400,17 +403,15 @@ async fn list_sessions(directory: &std::path::Path, claude_command: &str) -> Str
     // Ask claude to list recent sessions via --resume with a dummy search
     // that returns the interactive list as text output.
     // Alternatively, we can check the sessions directory directly.
-    let shell_cmd = format!(
-        "{claude_command} --print --output-format json -r '' -p 'say hi' 2>&1 || true"
-    );
+    let shell_cmd =
+        format!("{claude_command} --print --output-format json -r '' -p 'say hi' 2>&1 || true");
 
     // Try to find sessions from Claude's project data directory.
     // Sessions are stored in ~/.claude/projects/<project-hash>/sessions/
     // Claude stores sessions at ~/.claude/projects/<path-with-slashes-as-dashes>/
     let project_dir = directory.display().to_string().replace('/', "-");
     let home = std::env::var("HOME").ok().map(PathBuf::from);
-    let sessions_dir = home
-        .map(|h| h.join(".claude").join("projects").join(&project_dir));
+    let sessions_dir = home.map(|h| h.join(".claude").join("projects").join(&project_dir));
 
     if let Some(ref sd) = sessions_dir
         && sd.exists()
@@ -452,12 +453,7 @@ async fn list_sessions(directory: &std::path::Path, claude_command: &str) -> Str
 fn list_session_files(sessions_dir: &std::path::Path) -> Result<String> {
     let mut entries: Vec<_> = std::fs::read_dir(sessions_dir)?
         .filter_map(|e| e.ok())
-        .filter(|e| {
-            e.path()
-                .extension()
-                .and_then(|s| s.to_str())
-                == Some("jsonl")
-        })
+        .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("jsonl"))
         .filter_map(|e| {
             let modified = e.metadata().ok()?.modified().ok()?;
             Some((e.path(), modified))
@@ -474,9 +470,7 @@ fn list_session_files(sessions_dir: &std::path::Path) -> Result<String> {
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("unknown");
-        let age = modified
-            .elapsed()
-            .unwrap_or_default();
+        let age = modified.elapsed().unwrap_or_default();
         let age_str = if age.as_secs() < 60 {
             "just now".to_string()
         } else if age.as_secs() < 3600 {
@@ -670,12 +664,15 @@ fn resolve_owner(s: &str, manager: &ManagerImpl) -> Result<RecipientIdentifier> 
         if let Ok(Some(recipient)) = store.get_recipient_by_number(s)
             && let Some(aci) = &recipient.aci
         {
-            let uuid = uuid::Uuid::parse_str(aci)
-                .map_err(|e| eyre!("invalid UUID for phone {s}: {e}"))?;
+            let uuid =
+                uuid::Uuid::parse_str(aci).map_err(|e| eyre!("invalid UUID for phone {s}: {e}"))?;
             info!(phone = s, uuid = %uuid, "resolved owner phone to UUID");
             return Ok(RecipientIdentifier::Uuid(uuid));
         }
-        warn!(phone = s, "could not resolve phone number to UUID — owner matching may fail");
+        warn!(
+            phone = s,
+            "could not resolve phone number to UUID — owner matching may fail"
+        );
         Ok(RecipientIdentifier::PhoneNumber(s.to_string()))
     } else {
         if let Ok(Some(recipient)) = store.get_recipient_by_username(s)
@@ -686,7 +683,10 @@ fn resolve_owner(s: &str, manager: &ManagerImpl) -> Result<RecipientIdentifier> 
             info!(username = s, uuid = %uuid, "resolved owner username to UUID");
             return Ok(RecipientIdentifier::Uuid(uuid));
         }
-        warn!(username = s, "could not resolve username to UUID — owner matching may fail");
+        warn!(
+            username = s,
+            "could not resolve username to UUID — owner matching may fail"
+        );
         Ok(RecipientIdentifier::Username(s.to_string()))
     }
 }
@@ -694,11 +694,9 @@ fn resolve_owner(s: &str, manager: &ManagerImpl) -> Result<RecipientIdentifier> 
 /// Check if a sender UUID matches the configured owner.
 fn is_owner(sender: &str, owner: &RecipientIdentifier) -> bool {
     match owner {
-        RecipientIdentifier::Uuid(uuid) => {
-            uuid::Uuid::parse_str(sender)
-                .map(|s| s == *uuid)
-                .unwrap_or(false)
-        }
+        RecipientIdentifier::Uuid(uuid) => uuid::Uuid::parse_str(sender)
+            .map(|s| s == *uuid)
+            .unwrap_or(false),
         RecipientIdentifier::PhoneNumber(phone) => sender == phone,
         RecipientIdentifier::Username(username) => sender == username,
     }
@@ -739,8 +737,8 @@ fn load_manager(
     let passphrase = signal_rs_store::passphrase::resolve_passphrase(db_passphrase)
         .map_err(|e| eyre!("passphrase resolution failed: {e}"))?;
 
-    let store = Database::open(&db_path, &passphrase)
-        .map_err(|e| eyre!("failed to open database: {e}"))?;
+    let store =
+        Database::open(&db_path, &passphrase).map_err(|e| eyre!("failed to open database: {e}"))?;
 
     let uuid_str = store
         .get_kv_string(account_keys::ACI_UUID)
@@ -755,8 +753,8 @@ fn load_manager(
     let service_config = ServiceConfig::from_env(ServiceEnvironment::Production);
 
     let context = if let (Some(uuid_str), Some(password)) = (uuid_str, password) {
-        let uuid = uuid::Uuid::parse_str(&uuid_str)
-            .map_err(|e| eyre!("invalid UUID in database: {e}"))?;
+        let uuid =
+            uuid::Uuid::parse_str(&uuid_str).map_err(|e| eyre!("invalid UUID in database: {e}"))?;
         let device_id: u32 = device_id_str
             .unwrap_or_else(|| "1".to_string())
             .parse()

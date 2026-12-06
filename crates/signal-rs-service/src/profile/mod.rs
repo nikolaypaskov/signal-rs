@@ -13,7 +13,7 @@
 //! - Encrypt the profile name with AES-256-GCM (12-byte nonce, 16-byte tag)
 //! - Output format: nonce(12) || ciphertext || tag(16)
 
-use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
+use aes_gcm::{Aes256Gcm, KeyInit, Nonce, aead::Aead};
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
@@ -111,9 +111,9 @@ impl ProfileKey {
         // Encrypt with AES-256-GCM
         let cipher = Aes256Gcm::new_from_slice(&name_key)
             .map_err(|e| ServiceError::InvalidResponse(format!("AES-GCM key init failed: {e}")))?;
-        let ciphertext_with_tag = cipher.encrypt(nonce, padded.as_ref()).map_err(|e| {
-            ServiceError::InvalidResponse(format!("AES-GCM encrypt failed: {e}"))
-        })?;
+        let ciphertext_with_tag = cipher
+            .encrypt(nonce, padded.as_ref())
+            .map_err(|e| ServiceError::InvalidResponse(format!("AES-GCM encrypt failed: {e}")))?;
 
         // Output: nonce(12) || ciphertext || tag(16)
         let mut output = Vec::with_capacity(12 + ciphertext_with_tag.len());
@@ -162,8 +162,8 @@ impl ProfileKey {
     /// Returns a base64url-no-pad encoded string.
     pub fn get_version_string(&self, uuid: &uuid::Uuid) -> String {
         use base64::Engine;
-        let mut hmac = <HmacSha256 as Mac>::new_from_slice(&self.bytes)
-            .expect("HMAC init should not fail");
+        let mut hmac =
+            <HmacSha256 as Mac>::new_from_slice(&self.bytes).expect("HMAC init should not fail");
         hmac.update(uuid.as_bytes());
         let result = hmac.finalize().into_bytes();
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(result)

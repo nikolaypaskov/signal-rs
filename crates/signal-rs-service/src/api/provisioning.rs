@@ -128,10 +128,9 @@ impl ProvisioningApi {
         debug!(path = %request.path, "received provisioning request");
 
         let uuid = if let Some(body) = &request.body {
-            let provisioning_uuid = ProvisioningUuid::decode(body.as_slice())
-                .map_err(|e| ServiceError::ProvisioningCipher(format!(
-                    "failed to decode ProvisioningUuid: {e}"
-                )))?;
+            let provisioning_uuid = ProvisioningUuid::decode(body.as_slice()).map_err(|e| {
+                ServiceError::ProvisioningCipher(format!("failed to decode ProvisioningUuid: {e}"))
+            })?;
             provisioning_uuid.uuid.ok_or_else(|| {
                 ServiceError::ProvisioningCipher("missing UUID in provisioning response".into())
             })?
@@ -160,10 +159,9 @@ impl ProvisioningApi {
         debug!(path = %request.path, "received provision envelope");
 
         let envelope = if let Some(body) = &request.body {
-            ProvisionEnvelope::decode(body.as_slice())
-                .map_err(|e| ServiceError::ProvisioningCipher(format!(
-                    "failed to decode ProvisionEnvelope: {e}"
-                )))?
+            ProvisionEnvelope::decode(body.as_slice()).map_err(|e| {
+                ServiceError::ProvisioningCipher(format!("failed to decode ProvisionEnvelope: {e}"))
+            })?
         } else {
             return Err(ServiceError::ProvisioningCipher(
                 "provision envelope request has no body".into(),
@@ -182,8 +180,7 @@ impl ProvisioningApi {
     ///
     /// Format: `sgnl://linkdevice?uuid=<urlencoded>&pub_key=<base64-no-padding-urlencoded>`
     pub fn build_device_link_uri(uuid: &str, public_key_bytes: &[u8]) -> String {
-        let encoded_key = base64::engine::general_purpose::STANDARD_NO_PAD
-            .encode(public_key_bytes);
+        let encoded_key = base64::engine::general_purpose::STANDARD_NO_PAD.encode(public_key_bytes);
         let encoded_uuid = urlencoding::encode(uuid);
         let encoded_pub_key = urlencoding::encode(&encoded_key);
         format!("sgnl://linkdevice?uuid={encoded_uuid}&pub_key={encoded_pub_key}")

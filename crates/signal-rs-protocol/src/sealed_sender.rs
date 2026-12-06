@@ -111,8 +111,7 @@ fn aes256_ctr_process(data: &mut [u8], key: &[u8; 32]) {
 
 /// Full HMAC-SHA256.
 fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
-    let mut mac =
-        HmacSha256::new_from_slice(key).expect("HMAC-SHA256 accepts any key length");
+    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC-SHA256 accepts any key length");
     mac.update(data);
     mac.finalize().into_bytes().into()
 }
@@ -326,11 +325,8 @@ pub fn seal(
     let usmc_bytes = usmc.encode_to_vec();
 
     // 8. Encrypt USMC → encrypted_message
-    let encrypted_message = aes256_ctr_hmacsha256_encrypt(
-        &usmc_bytes,
-        &static_keys.cipher_key,
-        &static_keys.mac_key,
-    );
+    let encrypted_message =
+        aes256_ctr_hmacsha256_encrypt(&usmc_bytes, &static_keys.cipher_key, &static_keys.mac_key);
 
     // 9. Build UnidentifiedSenderMessage proto
     let usm = sealed_sender_proto::UnidentifiedSenderMessage {
@@ -377,9 +373,7 @@ pub fn unseal(
 
     // 2. Decode UnidentifiedSenderMessage protobuf from data[1..]
     let usm = sealed_sender_proto::UnidentifiedSenderMessage::decode(&data[1..]).map_err(|e| {
-        ProtocolError::InvalidMessage(format!(
-            "failed to decode UnidentifiedSenderMessage: {e}"
-        ))
+        ProtocolError::InvalidMessage(format!("failed to decode UnidentifiedSenderMessage: {e}"))
     })?;
 
     let ephemeral_pub_bytes = usm
@@ -427,11 +421,8 @@ pub fn unseal(
     )?;
 
     // 4. Decrypt encrypted_static → sender identity public (33 bytes)
-    let sender_identity_pub = aes256_ctr_hmacsha256_decrypt(
-        &encrypted_static,
-        &eph_keys.cipher_key,
-        &eph_keys.mac_key,
-    )?;
+    let sender_identity_pub =
+        aes256_ctr_hmacsha256_decrypt(&encrypted_static, &eph_keys.cipher_key, &eph_keys.mac_key)?;
 
     if sender_identity_pub.len() != 33 {
         return Err(ProtocolError::InvalidMessage(format!(
@@ -462,28 +453,23 @@ pub fn unseal(
     )?;
 
     // 8. Parse USMC proto
-    let usmc = sealed_sender_proto::unidentified_sender_message::Message::decode(
-        usmc_bytes.as_slice(),
-    )
-    .map_err(|e| ProtocolError::InvalidMessage(format!("failed to decode USMC: {e}")))?;
+    let usmc =
+        sealed_sender_proto::unidentified_sender_message::Message::decode(usmc_bytes.as_slice())
+            .map_err(|e| ProtocolError::InvalidMessage(format!("failed to decode USMC: {e}")))?;
 
-    let sender_cert_bytes = usmc
-        .sender_certificate
-        .ok_or_else(|| ProtocolError::InvalidMessage("missing sender certificate in USMC".into()))?;
+    let sender_cert_bytes = usmc.sender_certificate.ok_or_else(|| {
+        ProtocolError::InvalidMessage("missing sender certificate in USMC".into())
+    })?;
     let inner_content = usmc
         .content
         .ok_or_else(|| ProtocolError::InvalidMessage("missing content in USMC".into()))?;
     let usmc_type = usmc.r#type.unwrap_or(1) as u32;
 
     // 9. Parse sender certificate to extract UUID and device ID
-    let sender_cert =
-        sealed_sender_proto::SenderCertificate::decode(sender_cert_bytes.as_slice()).map_err(
-            |e| {
-                ProtocolError::InvalidMessage(format!(
-                    "failed to decode SenderCertificate: {e}"
-                ))
-            },
-        )?;
+    let sender_cert = sealed_sender_proto::SenderCertificate::decode(sender_cert_bytes.as_slice())
+        .map_err(|e| {
+            ProtocolError::InvalidMessage(format!("failed to decode SenderCertificate: {e}"))
+        })?;
 
     let cert_inner_bytes = sender_cert.certificate.ok_or_else(|| {
         ProtocolError::InvalidMessage("missing certificate field in SenderCertificate".into())
@@ -491,16 +477,16 @@ pub fn unseal(
     let cert_inner =
         sealed_sender_proto::sender_certificate::Certificate::decode(cert_inner_bytes.as_slice())
             .map_err(|e| {
-                ProtocolError::InvalidMessage(format!(
-                    "failed to decode SenderCertificate.Certificate: {e}"
-                ))
-            })?;
+            ProtocolError::InvalidMessage(format!(
+                "failed to decode SenderCertificate.Certificate: {e}"
+            ))
+        })?;
 
     // Extract sender UUID from the oneof
     let sender_uuid_str = match cert_inner.sender_uuid {
-        Some(
-            sealed_sender_proto::sender_certificate::certificate::SenderUuid::UuidString(ref s),
-        ) => s.clone(),
+        Some(sealed_sender_proto::sender_certificate::certificate::SenderUuid::UuidString(
+            ref s,
+        )) => s.clone(),
         Some(sealed_sender_proto::sender_certificate::certificate::SenderUuid::UuidBytes(
             ref b,
         )) => {

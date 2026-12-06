@@ -11,7 +11,9 @@ pub async fn execute(args: UploadStickerPackArgs) -> Result<()> {
 
     use signal_rs_manager::manager::SignalManager;
 
-    let pack_id = manager.upload_sticker_pack(&args.path).await
+    let pack_id = manager
+        .upload_sticker_pack(&args.path)
+        .await
         .map_err(|e| color_eyre::eyre::eyre!("failed to upload sticker pack: {e}"))?;
 
     eprintln!("Sticker pack uploaded. Pack ID: {pack_id}");

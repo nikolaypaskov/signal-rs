@@ -14,20 +14,20 @@ pub mod history;
 pub mod join_group;
 pub mod link;
 pub mod list_accounts;
-pub mod lookup;
 pub mod list_contacts;
 pub mod list_devices;
 pub mod list_groups;
 pub mod list_identities;
 pub mod list_sticker_packs;
+pub mod lookup;
 pub mod quit_group;
 pub mod receive;
 pub mod register;
-pub mod reset_session;
 pub mod remote_delete;
 pub mod remove_contact;
 pub mod remove_device;
 pub mod remove_pin;
+pub mod reset_session;
 pub mod search;
 pub mod send;
 pub mod send_contacts;
@@ -64,11 +64,11 @@ use color_eyre::eyre::eyre;
 use signal_rs_manager::context::Context;
 use signal_rs_manager::manager::ManagerImpl;
 use signal_rs_manager::types::RecipientIdentifier;
+use signal_rs_protocol::DeviceId;
 use signal_rs_service::config::{ServiceConfig, ServiceEnvironment};
 use signal_rs_service::credentials::ServiceCredentials;
 use signal_rs_store::Database;
 use signal_rs_store::database::account_keys;
-use signal_rs_protocol::DeviceId;
 
 use crate::cli::Command;
 
@@ -87,9 +87,7 @@ pub fn load_manager(
     config_dir: Option<&str>,
     db_passphrase: Option<&str>,
 ) -> color_eyre::Result<ManagerImpl> {
-    let dir = config_dir
-        .map(PathBuf::from)
-        .unwrap_or_else(data_dir);
+    let dir = config_dir.map(PathBuf::from).unwrap_or_else(data_dir);
 
     std::fs::create_dir_all(&dir)?;
 
@@ -110,22 +108,25 @@ pub fn load_manager(
 
     let passphrase = resolve_or_migrate_passphrase(&db_path, db_passphrase)?;
 
-    let store = Database::open(&db_path, &passphrase)
-        .map_err(|e| eyre!("failed to open database: {e}"))?;
+    let store =
+        Database::open(&db_path, &passphrase).map_err(|e| eyre!("failed to open database: {e}"))?;
 
     // Load credentials from the database to create an authenticated context
-    let uuid_str = store.get_kv_string(account_keys::ACI_UUID)
+    let uuid_str = store
+        .get_kv_string(account_keys::ACI_UUID)
         .map_err(|e| eyre!("failed to read UUID: {e}"))?;
-    let password = store.get_kv_string(account_keys::PASSWORD)
+    let password = store
+        .get_kv_string(account_keys::PASSWORD)
         .map_err(|e| eyre!("failed to read password: {e}"))?;
-    let device_id_str = store.get_kv_string(account_keys::DEVICE_ID)
+    let device_id_str = store
+        .get_kv_string(account_keys::DEVICE_ID)
         .map_err(|e| eyre!("failed to read device ID: {e}"))?;
 
     let service_config = ServiceConfig::from_env(ServiceEnvironment::Production);
 
     let context = if let (Some(uuid_str), Some(password)) = (uuid_str, password) {
-        let uuid = uuid::Uuid::parse_str(&uuid_str)
-            .map_err(|e| eyre!("invalid UUID in database: {e}"))?;
+        let uuid =
+            uuid::Uuid::parse_str(&uuid_str).map_err(|e| eyre!("invalid UUID in database: {e}"))?;
         let device_id: u32 = device_id_str
             .unwrap_or_else(|| "1".to_string())
             .parse()
@@ -176,9 +177,7 @@ pub fn load_database(
     config_dir: Option<&str>,
     db_passphrase: Option<&str>,
 ) -> color_eyre::Result<Database> {
-    let dir = config_dir
-        .map(PathBuf::from)
-        .unwrap_or_else(data_dir);
+    let dir = config_dir.map(PathBuf::from).unwrap_or_else(data_dir);
 
     std::fs::create_dir_all(&dir)?;
 
@@ -198,8 +197,7 @@ pub fn load_database(
 
     let passphrase = resolve_or_migrate_passphrase(&db_path, db_passphrase)?;
 
-    Database::open(&db_path, &passphrase)
-        .map_err(|e| eyre!("failed to open database: {e}"))
+    Database::open(&db_path, &passphrase).map_err(|e| eyre!("failed to open database: {e}"))
 }
 
 /// Resolve a passphrase and auto-migrate an unencrypted database if detected.
@@ -210,7 +208,10 @@ fn resolve_or_migrate_passphrase(
     use signal_rs_store::passphrase;
 
     if db_path.exists() && !Database::is_encrypted(db_path)? {
-        eprintln!("Unencrypted database detected at {}. Encrypting...", db_path.display());
+        eprintln!(
+            "Unencrypted database detected at {}. Encrypting...",
+            db_path.display()
+        );
         let pp = passphrase::prompt_new_passphrase()
             .map_err(|e| eyre!("passphrase prompt failed: {e}"))?;
         Database::encrypt_existing(db_path, &pp)
@@ -304,15 +305,11 @@ pub async fn dispatch(cli: crate::cli::Cli) -> color_eyre::Result<()> {
         Command::GetSticker(args) => get_sticker::execute(args).await,
         Command::SendSyncRequest(args) => send_sync_request::execute(args).await,
         Command::SendContacts(args) => send_contacts::execute(args).await,
-        Command::SubmitRateLimitChallenge(args) => {
-            submit_rate_limit_challenge::execute(args).await
-        }
+        Command::SubmitRateLimitChallenge(args) => submit_rate_limit_challenge::execute(args).await,
         Command::SendMessageRequestResponse(args) => {
             send_message_request_response::execute(args, &global).await
         }
-        Command::SendPaymentNotification(args) => {
-            send_payment_notification::execute(args).await
-        }
+        Command::SendPaymentNotification(args) => send_payment_notification::execute(args).await,
         Command::StartChangeNumber(args) => start_change_number::execute(args).await,
         Command::FinishChangeNumber(args) => finish_change_number::execute(args).await,
         Command::Unregister(args) => unregister::execute(args, &global).await,

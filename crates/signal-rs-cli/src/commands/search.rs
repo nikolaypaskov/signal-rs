@@ -1,13 +1,16 @@
 use color_eyre::Result;
 
-use super::{load_database, GlobalOpts};
+use super::{GlobalOpts, load_database};
 
 #[derive(clap::Args)]
 pub struct SearchArgs {
     /// Search query string
     pub query: String,
 
-    #[arg(long, help = "Filter by conversation (phone number, UUID, or thread ID)")]
+    #[arg(
+        long,
+        help = "Filter by conversation (phone number, UUID, or thread ID)"
+    )]
     pub conversation: Option<String>,
 
     #[arg(long, default_value = "50", help = "Maximum number of results")]
@@ -15,9 +18,14 @@ pub struct SearchArgs {
 }
 
 pub async fn execute(args: SearchArgs, global: &GlobalOpts) -> Result<()> {
-    let db = load_database(global.account.as_deref(), global.config.as_deref(), global.db_passphrase.as_deref())?;
+    let db = load_database(
+        global.account.as_deref(),
+        global.config.as_deref(),
+        global.db_passphrase.as_deref(),
+    )?;
 
-    let mut results = db.search_messages(&args.query)
+    let mut results = db
+        .search_messages(&args.query)
         .map_err(|e| color_eyre::eyre::eyre!("search failed: {e}"))?;
 
     // Optionally filter by conversation / thread
@@ -28,13 +36,9 @@ pub async fn execute(args: SearchArgs, global: &GlobalOpts) -> Result<()> {
         } else {
             // Try to find the recipient by phone number or ACI
             let recipient = if conversation.starts_with('+') {
-                db.get_recipient_by_number(conversation)
-                    .ok()
-                    .flatten()
+                db.get_recipient_by_number(conversation).ok().flatten()
             } else {
-                db.get_recipient_by_aci(conversation)
-                    .ok()
-                    .flatten()
+                db.get_recipient_by_aci(conversation).ok().flatten()
             };
 
             if let Some(r) = recipient {
@@ -43,7 +47,9 @@ pub async fn execute(args: SearchArgs, global: &GlobalOpts) -> Result<()> {
                     results.retain(|m| m.thread_id == thread.id);
                 }
             } else {
-                eprintln!("Warning: could not find conversation for '{conversation}', showing all results.");
+                eprintln!(
+                    "Warning: could not find conversation for '{conversation}', showing all results."
+                );
             }
         }
     }
@@ -59,7 +65,8 @@ pub async fn execute(args: SearchArgs, global: &GlobalOpts) -> Result<()> {
     println!("Found {} result(s) for '{}':\n", results.len(), args.query);
 
     for msg in &results {
-        let sender_name = msg.sender_id
+        let sender_name = msg
+            .sender_id
             .and_then(|sid| db.get_recipient_by_id(sid).ok().flatten())
             .map(|r| r.display_name())
             .unwrap_or_else(|| "You".to_string());
@@ -146,9 +153,10 @@ fn make_snippet(text: &str, query: &str, max_len: usize) -> String {
 fn get_thread_info(db: &signal_rs_store::Database, thread_id: i64) -> String {
     if let Ok(Some(thread)) = db.get_thread_by_id(thread_id) {
         if let Some(recipient_id) = thread.recipient_id
-            && let Ok(Some(r)) = db.get_recipient_by_id(recipient_id) {
-                return r.display_name();
-            }
+            && let Ok(Some(r)) = db.get_recipient_by_id(recipient_id)
+        {
+            return r.display_name();
+        }
         if let Some(group_id) = thread.group_id {
             return format!("group #{group_id}");
         }

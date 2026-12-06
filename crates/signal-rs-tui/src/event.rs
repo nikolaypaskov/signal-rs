@@ -1,8 +1,8 @@
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 
+use crate::state::app_state::ChatMessage;
 use crate::state::app_state::ChatMode;
 use crate::state::{AppState, NavigationState};
-use crate::state::app_state::ChatMessage;
 
 /// Actions that can be dispatched from events.
 #[derive(Debug, Clone)]

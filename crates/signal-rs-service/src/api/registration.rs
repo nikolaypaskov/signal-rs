@@ -53,7 +53,9 @@ pub struct AccountAttributes {
     pub recovery_password: Option<String>,
 }
 
-fn default_true() -> bool { true }
+fn default_true() -> bool {
+    true
+}
 
 impl AccountAttributes {
     /// Create default account attributes with the given registration IDs.
@@ -243,9 +245,7 @@ impl<'a> RegistrationApi<'a> {
         };
 
         let path = format!("/v1/verification/session/{session_id}/code");
-        self.http
-            .post_json_unauthenticated(&path, &body)
-            .await
+        self.http.post_json_unauthenticated(&path, &body).await
     }
 
     /// Submit the received verification code.
@@ -287,7 +287,11 @@ impl<'a> RegistrationApi<'a> {
                 404 => return Err(ServiceError::NotFound),
                 409 => return Err(ServiceError::Conflict),
                 428 => return Err(ServiceError::CaptchaRequired),
-                429 => return Err(ServiceError::RateLimited(std::time::Duration::from_secs(60))),
+                429 => {
+                    return Err(ServiceError::RateLimited(std::time::Duration::from_secs(
+                        60,
+                    )));
+                }
                 code => return Err(ServiceError::Http(code, text)),
             }
         }

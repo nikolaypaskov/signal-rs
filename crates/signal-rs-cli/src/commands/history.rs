@@ -1,6 +1,6 @@
 use color_eyre::Result;
 
-use super::{load_database, GlobalOpts};
+use super::{GlobalOpts, load_database};
 
 #[derive(clap::Args)]
 pub struct HistoryArgs {
@@ -18,7 +18,11 @@ pub struct HistoryArgs {
 }
 
 pub async fn execute(args: HistoryArgs, global: &GlobalOpts) -> Result<()> {
-    let db = load_database(global.account.as_deref(), global.config.as_deref(), global.db_passphrase.as_deref())?;
+    let db = load_database(
+        global.account.as_deref(),
+        global.config.as_deref(),
+        global.db_passphrase.as_deref(),
+    )?;
 
     // Resolve the conversation to a thread ID
     let thread_id = resolve_thread(&db, &args.conversation)?;
@@ -41,7 +45,11 @@ pub async fn execute(args: HistoryArgs, global: &GlobalOpts) -> Result<()> {
 
     // Get thread info for the header
     let thread_name = get_thread_display_name(&db, thread_id);
-    println!("--- History for {} ({} messages) ---\n", thread_name, messages.len());
+    println!(
+        "--- History for {} ({} messages) ---\n",
+        thread_name,
+        messages.len()
+    );
 
     for msg in &messages {
         let sender_name = msg
@@ -75,19 +83,16 @@ pub async fn execute(args: HistoryArgs, global: &GlobalOpts) -> Result<()> {
 }
 
 /// Resolve a conversation identifier to a thread ID.
-fn resolve_thread(
-    db: &signal_rs_store::Database,
-    conversation: &str,
-) -> Result<i64> {
+fn resolve_thread(db: &signal_rs_store::Database, conversation: &str) -> Result<i64> {
     // Try as a numeric thread ID first
     if let Ok(thread_id) = conversation.parse::<i64>()
         && db
             .get_thread_by_id(thread_id)
             .map_err(|e| color_eyre::eyre::eyre!("db error: {e}"))?
             .is_some()
-        {
-            return Ok(thread_id);
-        }
+    {
+        return Ok(thread_id);
+    }
 
     // Try as a phone number
     if conversation.starts_with('+') {
@@ -141,9 +146,10 @@ fn resolve_thread(
 fn get_thread_display_name(db: &signal_rs_store::Database, thread_id: i64) -> String {
     if let Ok(Some(thread)) = db.get_thread_by_id(thread_id) {
         if let Some(recipient_id) = thread.recipient_id
-            && let Ok(Some(r)) = db.get_recipient_by_id(recipient_id) {
-                return r.display_name();
-            }
+            && let Ok(Some(r)) = db.get_recipient_by_id(recipient_id)
+        {
+            return r.display_name();
+        }
         if let Some(group_id) = thread.group_id {
             return format!("group #{group_id}");
         }

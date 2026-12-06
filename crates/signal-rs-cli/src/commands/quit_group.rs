@@ -14,13 +14,17 @@ pub async fn execute(args: QuitGroupArgs) -> Result<()> {
 
     use signal_rs_manager::manager::SignalManager;
 
-    manager.quit_group(&args.group_id).await
+    manager
+        .quit_group(&args.group_id)
+        .await
         .map_err(|e| color_eyre::eyre::eyre!("failed to leave group: {e}"))?;
 
     eprintln!("Left group {}.", args.group_id);
 
     if args.delete {
-        manager.delete_group(&args.group_id).await
+        manager
+            .delete_group(&args.group_id)
+            .await
             .map_err(|e| color_eyre::eyre::eyre!("failed to delete local group data: {e}"))?;
         eprintln!("Local group data deleted.");
     }

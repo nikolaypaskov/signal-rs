@@ -2,7 +2,7 @@ use base64::Engine;
 use color_eyre::Result;
 use serde::{Deserialize, Serialize};
 
-use super::{load_database, GlobalOpts};
+use super::{GlobalOpts, load_database};
 
 #[derive(clap::Args)]
 pub struct BackupArgs {
@@ -86,7 +86,11 @@ pub async fn execute(args: BackupArgs, global: &GlobalOpts) -> Result<()> {
 }
 
 async fn execute_export(args: ExportArgs, global: &GlobalOpts) -> Result<()> {
-    let db = load_database(global.account.as_deref(), global.config.as_deref(), global.db_passphrase.as_deref())?;
+    let db = load_database(
+        global.account.as_deref(),
+        global.config.as_deref(),
+        global.db_passphrase.as_deref(),
+    )?;
 
     // Export contacts
     let recipients = db
@@ -185,7 +189,11 @@ async fn execute_export(args: ExportArgs, global: &GlobalOpts) -> Result<()> {
 }
 
 async fn execute_restore(args: RestoreArgs, global: &GlobalOpts) -> Result<()> {
-    let db = load_database(global.account.as_deref(), global.config.as_deref(), global.db_passphrase.as_deref())?;
+    let db = load_database(
+        global.account.as_deref(),
+        global.config.as_deref(),
+        global.db_passphrase.as_deref(),
+    )?;
 
     let json = std::fs::read_to_string(&args.input)
         .map_err(|e| color_eyre::eyre::eyre!("failed to read backup file: {e}"))?;
@@ -290,9 +298,9 @@ async fn execute_restore(args: RestoreArgs, global: &GlobalOpts) -> Result<()> {
                     .get_message_by_timestamp_and_sender(msg.timestamp, sender_id)
                     .map_err(|e| color_eyre::eyre::eyre!("db error: {e}"))?
                     .is_some()
-                {
-                    continue;
-                }
+            {
+                continue;
+            }
 
             let msg_type =
                 signal_rs_store::models::message::MessageType::from_i64(msg.message_type);

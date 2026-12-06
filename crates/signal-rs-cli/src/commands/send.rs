@@ -37,7 +37,11 @@ pub struct SendArgs {
 }
 
 pub async fn execute(args: SendArgs, global: &super::GlobalOpts) -> Result<()> {
-    let manager = super::load_manager(global.account.as_deref(), global.config.as_deref(), global.db_passphrase.as_deref())?;
+    let manager = super::load_manager(
+        global.account.as_deref(),
+        global.config.as_deref(),
+        global.db_passphrase.as_deref(),
+    )?;
 
     // Determine message text: from arg, or read from stdin
     let message = if let Some(ref text) = args.message {
@@ -47,37 +51,56 @@ pub async fn execute(args: SendArgs, global: &super::GlobalOpts) -> Result<()> {
     } else {
         use std::io::Read;
         let mut buf = String::new();
-        std::io::stdin().read_to_string(&mut buf)
+        std::io::stdin()
+            .read_to_string(&mut buf)
             .map_err(|e| color_eyre::eyre::eyre!("failed to read from stdin: {e}"))?;
         buf
     };
 
-    let recipients: Vec<_> = args.recipient.iter().map(|s| super::parse_recipient(s)).collect();
+    let recipients: Vec<_> = args
+        .recipient
+        .iter()
+        .map(|s| super::parse_recipient(s))
+        .collect();
 
     if recipients.is_empty() && args.group_id.is_none() {
-        return Err(color_eyre::eyre::eyre!("no recipients specified. Use --recipient or --group-id."));
+        return Err(color_eyre::eyre::eyre!(
+            "no recipients specified. Use --recipient or --group-id."
+        ));
     }
 
     use signal_rs_manager::manager::SignalManager;
 
     if let Some(edit_ts) = args.edit_timestamp {
-        let result = manager.send_edit_message(
-            &recipients, edit_ts, &message, &args.attachment, &[],
-        ).await
+        let result = manager
+            .send_edit_message(&recipients, edit_ts, &message, &args.attachment, &[])
+            .await
             .map_err(|e| color_eyre::eyre::eyre!("failed to send edit: {e}"))?;
         eprintln!("Edit sent (timestamp: {}).", result.timestamp);
     } else {
-        let result = manager.send_message(
-            &recipients, &message, &args.attachment, args.quote_timestamp, &[],
-        ).await
+        let result = manager
+            .send_message(
+                &recipients,
+                &message,
+                &args.attachment,
+                args.quote_timestamp,
+                &[],
+            )
+            .await
             .map_err(|e| color_eyre::eyre::eyre!("failed to send message: {e}"))?;
 
         for r in &result.results {
             if r.success {
-                eprintln!("Message sent to {} (sealed sender: {}).", r.recipient, r.is_unidentified);
+                eprintln!(
+                    "Message sent to {} (sealed sender: {}).",
+                    r.recipient, r.is_unidentified
+                );
             } else {
-                eprintln!("Failed to send to {}: {}", r.recipient,
-                    r.error.as_deref().unwrap_or("unknown error"));
+                eprintln!(
+                    "Failed to send to {}: {}",
+                    r.recipient,
+                    r.error.as_deref().unwrap_or("unknown error")
+                );
             }
         }
         eprintln!("Timestamp: {}", result.timestamp);

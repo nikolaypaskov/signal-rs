@@ -38,9 +38,17 @@ pub async fn execute(args: VerifyArgs) -> Result<()> {
             .collect();
 
         match entries.len() {
-            0 => return Err(color_eyre::eyre::eyre!("no account found - run `signal-rs register` first")),
+            0 => {
+                return Err(color_eyre::eyre::eyre!(
+                    "no account found - run `signal-rs register` first"
+                ));
+            }
             1 => entries[0].path(),
-            _ => return Err(color_eyre::eyre::eyre!("multiple accounts found - use --phone to specify")),
+            _ => {
+                return Err(color_eyre::eyre::eyre!(
+                    "multiple accounts found - use --phone to specify"
+                ));
+            }
         }
     };
 
@@ -72,7 +80,9 @@ pub async fn execute(args: VerifyArgs) -> Result<()> {
 
     spinner.finish_with_message("Account registered!");
 
-    let aci = manager.get_self_uuid().await
+    let aci = manager
+        .get_self_uuid()
+        .await
         .map(|u| u.to_string())
         .unwrap_or_else(|_| "unknown".to_string());
 

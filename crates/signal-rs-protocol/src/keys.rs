@@ -168,10 +168,7 @@ pub fn generate_pre_keys(start_id: u32, count: u32) -> Vec<PreKeyRecord> {
 }
 
 /// Generate a signed pre-key: a Curve25519 keypair signed by the identity key.
-pub fn generate_signed_pre_key(
-    id: u32,
-    identity: &IdentityKeyPair,
-) -> SignedPreKeyRecord {
+pub fn generate_signed_pre_key(id: u32, identity: &IdentityKeyPair) -> SignedPreKeyRecord {
     use rand::rngs::OsRng;
     use x25519_dalek::{PublicKey, StaticSecret};
 
@@ -220,7 +217,8 @@ pub fn generate_kyber_pre_key(
     let secret_key_bytes = key_pair.secret_key.serialize();
 
     // Concatenate public + secret for storage (public first, then secret)
-    let mut key_pair_serialized = Vec::with_capacity(public_key_bytes.len() + secret_key_bytes.len());
+    let mut key_pair_serialized =
+        Vec::with_capacity(public_key_bytes.len() + secret_key_bytes.len());
     key_pair_serialized.extend_from_slice(&public_key_bytes);
     key_pair_serialized.extend_from_slice(&secret_key_bytes);
 
@@ -249,7 +247,10 @@ mod tests {
     fn generate_registration_id_in_range() {
         for _ in 0..100 {
             let id = generate_registration_id();
-            assert!((1..=16380).contains(&id), "registration id {id} out of range");
+            assert!(
+                (1..=16380).contains(&id),
+                "registration id {id} out of range"
+            );
         }
     }
 
@@ -290,7 +291,11 @@ mod tests {
         assert_eq!(kpk.id.0, 1);
         // Real Kyber1024: public key is 1569 bytes (1 type byte + 1568),
         // secret key is 3169 bytes (1 type byte + 3168). Total = 4738.
-        assert!(kpk.key_pair_serialized.len() > 4000, "key pair should be large (got {})", kpk.key_pair_serialized.len());
+        assert!(
+            kpk.key_pair_serialized.len() > 4000,
+            "key pair should be large (got {})",
+            kpk.key_pair_serialized.len()
+        );
         assert_eq!(kpk.signature.len(), 64);
         assert!(kpk.is_last_resort);
     }

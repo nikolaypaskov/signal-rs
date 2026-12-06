@@ -9,7 +9,10 @@
 
 use tracing::{debug, info, warn};
 
-use signal_rs_protocol::stores::{IdentityKeyStore, KyberPreKeyStore, PreKeyStore, SenderKeyStore, SessionStore, SignedPreKeyStore};
+use signal_rs_protocol::stores::{
+    IdentityKeyStore, KyberPreKeyStore, PreKeyStore, SenderKeyStore, SessionStore,
+    SignedPreKeyStore,
+};
 use signal_rs_protocol::{DeviceId, ProtocolAddress, ServiceId};
 use signal_rs_service::api::attachment::AttachmentApi;
 use signal_rs_service::content::{
@@ -56,8 +59,7 @@ impl SendHelper {
         };
 
         // Parse metadata from HTML
-        let title = extract_meta_content(&html, "og:title")
-            .or_else(|| extract_html_title(&html));
+        let title = extract_meta_content(&html, "og:title").or_else(|| extract_html_title(&html));
         let description = extract_meta_content(&html, "og:description");
 
         if title.is_none() && description.is_none() {
@@ -83,7 +85,16 @@ impl SendHelper {
     /// If `generate_previews` is true and the body contains an HTTPS URL,
     /// a link preview will be generated and included in the message.
     #[allow(clippy::too_many_arguments)]
-    pub async fn send_data_message<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + PreKeyStore + KyberPreKeyStore + Send + Sync>(
+    pub async fn send_data_message<
+        S: SessionStore
+            + IdentityKeyStore
+            + SenderKeyStore
+            + SignedPreKeyStore
+            + PreKeyStore
+            + KyberPreKeyStore
+            + Send
+            + Sync,
+    >(
         &self,
         db: &Database,
         sender: &MessageSender<S>,
@@ -154,7 +165,10 @@ impl SendHelper {
                 }
             };
 
-            match sender.send_message(&address, &content, timestamp, None).await {
+            match sender
+                .send_message(&address, &content, timestamp, None)
+                .await
+            {
                 Ok(send_result) => {
                     results.push(SendMessageResult {
                         recipient: recipient.clone(),
@@ -196,7 +210,16 @@ impl SendHelper {
     ///
     /// If sender key distribution fails for a member, falls back to 1:1 send.
     #[allow(clippy::too_many_arguments)]
-    pub async fn send_group_message<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + PreKeyStore + KyberPreKeyStore + Send + Sync>(
+    pub async fn send_group_message<
+        S: SessionStore
+            + IdentityKeyStore
+            + SenderKeyStore
+            + SignedPreKeyStore
+            + PreKeyStore
+            + KyberPreKeyStore
+            + Send
+            + Sync,
+    >(
         &self,
         db: &Database,
         sender: &MessageSender<S>,
@@ -219,13 +242,15 @@ impl SendHelper {
         group_helper.ensure_sender_key(db, self_uuid, distribution_id)?;
 
         // Build the sender key distribution message for members who need it
-        let _skdm = group_helper.build_sender_key_distribution_message(
-            db, self_uuid, distribution_id,
-        )?;
+        let _skdm =
+            group_helper.build_sender_key_distribution_message(db, self_uuid, distribution_id)?;
 
         // Check which members need the sender key
         let members = group_helper.get_members_needing_sender_key(
-            db, group_id, distribution_id, self_uuid,
+            db,
+            group_id,
+            distribution_id,
+            self_uuid,
         )?;
 
         let mut results = Vec::new();
@@ -236,10 +261,7 @@ impl SendHelper {
                 continue;
             }
 
-            let address = ProtocolAddress::new(
-                ServiceId::aci(*member_uuid),
-                DeviceId::PRIMARY,
-            );
+            let address = ProtocolAddress::new(ServiceId::aci(*member_uuid), DeviceId::PRIMARY);
 
             // Build a Content proto with sender_key_distribution_message field
             let skdm_content = SignalContent::Data(DataContent {
@@ -260,7 +282,10 @@ impl SendHelper {
             });
 
             // Send the SKDM as a 1:1 message to the member
-            match sender.send_message(&address, &skdm_content, timestamp, None).await {
+            match sender
+                .send_message(&address, &skdm_content, timestamp, None)
+                .await
+            {
                 Ok(_) => {
                     group_helper.mark_sender_key_shared(db, member_uuid, distribution_id)?;
                     debug!(member = %member_uuid, "sender key distributed");
@@ -292,12 +317,12 @@ impl SendHelper {
         // Encrypt with sender key and send to all members
         let member_addresses: Vec<ProtocolAddress> = members
             .iter()
-            .map(|(uuid, _)| {
-                ProtocolAddress::new(ServiceId::aci(*uuid), DeviceId::PRIMARY)
-            })
+            .map(|(uuid, _)| ProtocolAddress::new(ServiceId::aci(*uuid), DeviceId::PRIMARY))
             .collect();
 
-        let send_results = sender.send_to_group(&member_addresses, &content, timestamp).await;
+        let send_results = sender
+            .send_to_group(&member_addresses, &content, timestamp)
+            .await;
 
         for send_result in send_results {
             let member_uuid = send_result.address.service_id.uuid;
@@ -324,7 +349,16 @@ impl SendHelper {
     ///
     /// After sending a message, the sender should send a sync transcript to
     /// all other linked devices so they know about the sent message.
-    pub async fn send_sync_transcript<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + PreKeyStore + KyberPreKeyStore + Send + Sync>(
+    pub async fn send_sync_transcript<
+        S: SessionStore
+            + IdentityKeyStore
+            + SenderKeyStore
+            + SignedPreKeyStore
+            + PreKeyStore
+            + KyberPreKeyStore
+            + Send
+            + Sync,
+    >(
         &self,
         db: &Database,
         sender: &MessageSender<S>,
@@ -349,7 +383,10 @@ impl SendHelper {
             },
         });
 
-        match sender.send_message(&self_address, &content, timestamp, None).await {
+        match sender
+            .send_message(&self_address, &content, timestamp, None)
+            .await
+        {
             Ok(result) => {
                 debug!(success = result.success, "sync transcript sent");
             }
@@ -391,7 +428,16 @@ impl SendHelper {
     ///
     /// When a session becomes stale, the sender fetches fresh pre-key bundles
     /// and re-encrypts the message.
-    pub async fn resend_after_repair<S: SessionStore + IdentityKeyStore + SenderKeyStore + SignedPreKeyStore + PreKeyStore + KyberPreKeyStore + Send + Sync>(
+    pub async fn resend_after_repair<
+        S: SessionStore
+            + IdentityKeyStore
+            + SenderKeyStore
+            + SignedPreKeyStore
+            + PreKeyStore
+            + KyberPreKeyStore
+            + Send
+            + Sync,
+    >(
         &self,
         db: &Database,
         sender: &MessageSender<S>,
@@ -422,7 +468,10 @@ impl SendHelper {
             profile_key: None,
         });
 
-        let send_result = match sender.send_message(&address, &content, timestamp, None).await {
+        let send_result = match sender
+            .send_message(&address, &content, timestamp, None)
+            .await
+        {
             Ok(result) => SendMessageResult {
                 recipient: recipient.clone(),
                 success: result.success,
@@ -456,26 +505,24 @@ fn resolve_to_protocol_address(
     let uuid = match recipient {
         RecipientIdentifier::Uuid(uuid) => *uuid,
         RecipientIdentifier::PhoneNumber(number) => {
-            let r = db.get_recipient_by_number(number)?
-                .ok_or_else(|| ManagerError::Other(format!(
-                    "recipient not found for number {number}"
-                )))?;
-            let aci = r.aci.as_ref()
-                .ok_or_else(|| ManagerError::Other(format!(
-                    "no ACI for number {number}"
-                )))?;
+            let r = db.get_recipient_by_number(number)?.ok_or_else(|| {
+                ManagerError::Other(format!("recipient not found for number {number}"))
+            })?;
+            let aci = r
+                .aci
+                .as_ref()
+                .ok_or_else(|| ManagerError::Other(format!("no ACI for number {number}")))?;
             uuid::Uuid::parse_str(aci)
                 .map_err(|e| ManagerError::Other(format!("invalid ACI: {e}")))?
         }
         RecipientIdentifier::Username(username) => {
-            let r = db.get_recipient_by_username(username)?
-                .ok_or_else(|| ManagerError::Other(format!(
-                    "recipient not found for username {username}"
-                )))?;
-            let aci = r.aci.as_ref()
-                .ok_or_else(|| ManagerError::Other(format!(
-                    "no ACI for username {username}"
-                )))?;
+            let r = db.get_recipient_by_username(username)?.ok_or_else(|| {
+                ManagerError::Other(format!("recipient not found for username {username}"))
+            })?;
+            let aci = r
+                .aci
+                .as_ref()
+                .ok_or_else(|| ManagerError::Other(format!("no ACI for username {username}")))?;
             uuid::Uuid::parse_str(aci)
                 .map_err(|e| ManagerError::Other(format!("invalid ACI: {e}")))?
         }
@@ -604,13 +651,15 @@ fn html_decode_basic(s: &str) -> String {
 
 /// Get the self address (our own ACI + device ID) from the store.
 fn get_self_address(db: &Database) -> Result<ProtocolAddress> {
-    let aci_str = db.get_kv_string(account_keys::ACI_UUID)?
+    let aci_str = db
+        .get_kv_string(account_keys::ACI_UUID)?
         .ok_or_else(|| ManagerError::NotRegistered)?;
 
     let uuid = uuid::Uuid::parse_str(&aci_str)
         .map_err(|e| ManagerError::Other(format!("invalid ACI UUID: {e}")))?;
 
-    let device_id = db.get_kv_string(account_keys::DEVICE_ID)?
+    let device_id = db
+        .get_kv_string(account_keys::DEVICE_ID)?
         .and_then(|s| s.parse::<u32>().ok())
         .unwrap_or(1);
 

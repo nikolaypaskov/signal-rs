@@ -88,10 +88,11 @@ impl RecipientHelper {
                 // Look up in local store first
                 if let Some(r) = db.get_recipient_by_number(number)?
                     && let Some(ref aci) = r.aci
-                        && let Ok(uuid) = Uuid::parse_str(aci) {
-                            debug!(%number, %uuid, "resolved phone number from local store");
-                            return Ok(uuid);
-                        }
+                    && let Ok(uuid) = Uuid::parse_str(aci)
+                {
+                    debug!(%number, %uuid, "resolved phone number from local store");
+                    return Ok(uuid);
+                }
                 // Not in local store — create a local entry for future use
                 let _r = db.get_or_create_recipient_by_number(number)?;
                 debug!(%number, "phone number not in local store, CDSI lookup needed");
@@ -104,10 +105,11 @@ impl RecipientHelper {
                 // Look up in local store
                 if let Some(r) = db.get_recipient_by_username(username)?
                     && let Some(ref aci) = r.aci
-                        && let Ok(uuid) = Uuid::parse_str(aci) {
-                            debug!(%username, %uuid, "resolved username from local store");
-                            return Ok(uuid);
-                        }
+                    && let Ok(uuid) = Uuid::parse_str(aci)
+                {
+                    debug!(%username, %uuid, "resolved username from local store");
+                    return Ok(uuid);
+                }
                 Err(ManagerError::Other(format!(
                     "username {username} not found in local store"
                 )))
@@ -131,22 +133,25 @@ impl RecipientHelper {
         // Check local store first
         if let Some(r) = db.get_recipient_by_number(&normalized)?
             && let Some(ref aci) = r.aci
-                && let Ok(uuid) = Uuid::parse_str(aci) {
-                    debug!(%normalized, %uuid, "resolved phone number from local store");
-                    return Ok(uuid);
-                }
+            && let Ok(uuid) = Uuid::parse_str(aci)
+        {
+            debug!(%normalized, %uuid, "resolved phone number from local store");
+            return Ok(uuid);
+        }
 
         // Not found locally — perform CDSI lookup
         info!(%normalized, "performing CDSI lookup for phone number");
-        self.discover_contacts(db, cds_api, std::slice::from_ref(&normalized)).await?;
+        self.discover_contacts(db, cds_api, std::slice::from_ref(&normalized))
+            .await?;
 
         // Check the store again after CDSI discovery
         if let Some(r) = db.get_recipient_by_number(&normalized)?
             && let Some(ref aci) = r.aci
-                && let Ok(uuid) = Uuid::parse_str(aci) {
-                    info!(%normalized, %uuid, "resolved phone number via CDSI");
-                    return Ok(uuid);
-                }
+            && let Ok(uuid) = Uuid::parse_str(aci)
+        {
+            info!(%normalized, %uuid, "resolved phone number via CDSI");
+            return Ok(uuid);
+        }
 
         Err(ManagerError::Other(format!(
             "phone number {normalized} could not be resolved via CDSI — \
@@ -164,7 +169,8 @@ impl RecipientHelper {
         let service_id = ServiceId::aci(*uuid);
 
         // Get sub-device sessions (device IDs other than 1)
-        let sub_devices = db.get_sub_device_sessions(&service_id)
+        let sub_devices = db
+            .get_sub_device_sessions(&service_id)
             .map_err(|e| ManagerError::Other(format!("failed to get device sessions: {e}")))?;
 
         // Always include the primary device

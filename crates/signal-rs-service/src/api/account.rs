@@ -232,10 +232,7 @@ impl<'a> AccountApi<'a> {
     /// Confirm a previously reserved username.
     ///
     /// PUT /v1/accounts/username_hash/confirm
-    pub async fn confirm_username(
-        &self,
-        request: &ConfirmUsernameRequest,
-    ) -> Result<()> {
+    pub async fn confirm_username(&self, request: &ConfirmUsernameRequest) -> Result<()> {
         debug!("confirming username");
         self.http
             .put_json_no_response("/v1/accounts/username_hash/confirm", request)
@@ -253,7 +250,10 @@ impl<'a> AccountApi<'a> {
     /// Look up a user by their username hash.
     ///
     /// GET /v1/accounts/username_hash/{usernameHash}
-    pub async fn lookup_username_hash(&self, username_hash: &str) -> Result<UsernameLookupResponse> {
+    pub async fn lookup_username_hash(
+        &self,
+        username_hash: &str,
+    ) -> Result<UsernameLookupResponse> {
         let path = format!("/v1/accounts/username_hash/{username_hash}");
         debug!("looking up username hash");
         self.http.get_json(&path).await
@@ -283,18 +283,13 @@ impl<'a> AccountApi<'a> {
         request: &ChangeNumberRequest,
     ) -> Result<ChangeNumberResponse> {
         debug!(number = %request.number, "starting phone number change");
-        self.http
-            .put_json("/v2/accounts/number", request)
-            .await
+        self.http.put_json("/v2/accounts/number", request).await
     }
 
     /// Complete a phone number change with the verification code.
     ///
     /// PUT /v2/accounts/number
-    pub async fn finish_change_number(
-        &self,
-        request: &FinishChangeNumberRequest,
-    ) -> Result<()> {
+    pub async fn finish_change_number(&self, request: &FinishChangeNumberRequest) -> Result<()> {
         debug!(number = %request.number, "finishing phone number change");
         self.http
             .put_json_no_response("/v2/accounts/number", request)
@@ -304,10 +299,7 @@ impl<'a> AccountApi<'a> {
     /// Update a linked device's name.
     ///
     /// PUT /v1/accounts/name
-    pub async fn update_device_name(
-        &self,
-        request: &UpdateDeviceNameRequest,
-    ) -> Result<()> {
+    pub async fn update_device_name(&self, request: &UpdateDeviceNameRequest) -> Result<()> {
         debug!("updating device name");
         self.http
             .put_json_no_response("/v1/accounts/name", request)

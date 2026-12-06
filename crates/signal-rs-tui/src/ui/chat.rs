@@ -1,14 +1,14 @@
 use ratatui::{
+    Frame,
     layout::{Constraint, Direction, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Paragraph, Wrap},
-    Frame,
 };
 
 use super::theme;
-use crate::state::app_state::{ChatMode, FocusedPanel};
 use crate::state::AppState;
+use crate::state::app_state::{ChatMode, FocusedPanel};
 
 /// Render the chat message view.
 pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
@@ -83,8 +83,8 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
             prev_sender = None; // Reset grouping after date separator.
         }
 
-        let is_selected = i == state.selected_message_index
-            && state.chat_mode == ChatMode::Navigating;
+        let is_selected =
+            i == state.selected_message_index && state.chat_mode == ChatMode::Navigating;
 
         // Quote/reply preview above the message.
         if let Some(ref reply_body) = msg.reply_preview {
@@ -155,9 +155,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
             lines.push(Line::from(vec![
                 Span::styled(
                     body_text,
-                    body_style
-                        .fg(theme::WARNING)
-                        .add_modifier(Modifier::ITALIC),
+                    body_style.fg(theme::WARNING).add_modifier(Modifier::ITALIC),
                 ),
                 Span::styled(read_indicator.clone(), theme::dim()),
             ]));
@@ -204,11 +202,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &AppState) {
     // Typing indicator at bottom.
     if !state.typing_indicators.is_empty() {
         lines.push(Line::from(""));
-        let typers: Vec<&str> = state
-            .typing_indicators
-            .keys()
-            .map(|s| s.as_str())
-            .collect();
+        let typers: Vec<&str> = state.typing_indicators.keys().map(|s| s.as_str()).collect();
         let typing_text = if typers.len() == 1 {
             format!("{} is typing...", typers[0])
         } else {

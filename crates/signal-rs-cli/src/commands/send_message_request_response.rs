@@ -1,7 +1,7 @@
 use color_eyre::{Result, eyre::eyre};
 use signal_rs_manager::manager::SignalManager;
 
-use super::{load_manager, parse_recipient, GlobalOpts};
+use super::{GlobalOpts, load_manager, parse_recipient};
 
 #[derive(clap::Args)]
 pub struct SendMessageRequestResponseArgs {
@@ -46,7 +46,11 @@ pub async fn execute(args: SendMessageRequestResponseArgs, global: &GlobalOpts) 
         return Err(eyre!("must specify either --recipient or --group-id"));
     }
 
-    let manager = load_manager(global.account.as_deref(), global.config.as_deref(), global.db_passphrase.as_deref())?;
+    let manager = load_manager(
+        global.account.as_deref(),
+        global.config.as_deref(),
+        global.db_passphrase.as_deref(),
+    )?;
 
     // Resolve the thread ACI if a recipient was provided
     let thread_aci = if let Some(ref r) = args.recipient {

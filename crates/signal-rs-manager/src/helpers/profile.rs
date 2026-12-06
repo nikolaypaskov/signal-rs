@@ -48,18 +48,24 @@ impl ProfileHelper {
         let b64 = &base64::engine::general_purpose::STANDARD;
 
         // Retrieve the profile key from the store
-        let profile_key = db.get_kv_blob(account_keys::PROFILE_KEY)?
+        let profile_key = db
+            .get_kv_blob(account_keys::PROFILE_KEY)?
             .ok_or_else(|| ManagerError::Other("no profile key found in store".into()))?;
 
         // Encrypt the profile name using AES-256-GCM with the profile key.
-        let encrypted_name = given_name.map(|name| {
-            let padded = pad_profile_name(name, family_name);
-            encrypt_profile_field(&padded, &profile_key).map(|encrypted| b64.encode(&encrypted))
-        }).transpose()?;
+        let encrypted_name = given_name
+            .map(|name| {
+                let padded = pad_profile_name(name, family_name);
+                encrypt_profile_field(&padded, &profile_key).map(|encrypted| b64.encode(&encrypted))
+            })
+            .transpose()?;
 
-        let encrypted_about = about.map(|text| {
-            encrypt_profile_field(text.as_bytes(), &profile_key).map(|encrypted| b64.encode(&encrypted))
-        }).transpose()?;
+        let encrypted_about = about
+            .map(|text| {
+                encrypt_profile_field(text.as_bytes(), &profile_key)
+                    .map(|encrypted| b64.encode(&encrypted))
+            })
+            .transpose()?;
 
         // Compute profile key commitment and version
         let commitment = compute_profile_key_commitment(&profile_key)?;
@@ -105,11 +111,7 @@ impl ProfileHelper {
     ///
     /// Uses libsignal's `usernames` crate for protocol-correct hashing and
     /// zero-knowledge proof generation.
-    pub async fn set_username(
-        &self,
-        account_api: &AccountApi<'_>,
-        username: &str,
-    ) -> Result<()> {
+    pub async fn set_username(&self, account_api: &AccountApi<'_>, username: &str) -> Result<()> {
         debug!(%username, "setting username");
 
         let b64 = &base64::engine::general_purpose::STANDARD;
@@ -125,18 +127,16 @@ impl ProfileHelper {
         // corresponding to this hash.
         let mut randomness = [0u8; 32];
         rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut randomness);
-        let zk_proof = parsed.proof(&randomness)
+        let zk_proof = parsed
+            .proof(&randomness)
             .map_err(|e| ManagerError::Other(format!("username proof generation failed: {e}")))?;
 
         // Encrypt the username for storage on the server.
         // create_for_username requires rand 0.9's CryptoRng.
         let mut rng = rand_09::rng();
-        let (_entropy, encrypted_data) = usernames::create_for_username(
-            &mut rng,
-            username.to_string(),
-            None,
-        )
-        .map_err(|e| ManagerError::Other(format!("username encryption failed: {e}")))?;
+        let (_entropy, encrypted_data) =
+            usernames::create_for_username(&mut rng, username.to_string(), None)
+                .map_err(|e| ManagerError::Other(format!("username encryption failed: {e}")))?;
 
         // Reserve the username hash
         let request = UsernameHashRequest {
@@ -183,7 +183,7 @@ fn pad_profile_name(given_name: &str, family_name: Option<&str>) -> Vec<u8> {
 ///
 /// Output format: nonce(12) || ciphertext || tag(16).
 fn encrypt_profile_field(plaintext: &[u8], profile_key: &[u8]) -> Result<Vec<u8>> {
-    use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
+    use aes_gcm::{Aes256Gcm, KeyInit, Nonce, aead::Aead};
     use rand::RngCore;
 
     let cipher = Aes256Gcm::new_from_slice(profile_key)
@@ -207,7 +207,7 @@ fn encrypt_profile_field(plaintext: &[u8], profile_key: &[u8]) -> Result<Vec<u8>
 ///
 /// Input format: nonce(12) || ciphertext || tag(16).
 fn decrypt_profile_field(ciphertext: &[u8], profile_key: &[u8]) -> Result<Vec<u8>> {
-    use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
+    use aes_gcm::{Aes256Gcm, KeyInit, Nonce, aead::Aead};
 
     if ciphertext.len() < 12 + 16 {
         return Err(ManagerError::CryptoError(
@@ -392,10 +392,7 @@ mod tests {
 
     #[test]
     fn username_hash_differs_for_different_usernames() {
-        assert_ne!(
-            username_hash("alice.42"),
-            username_hash("bob.99")
-        );
+        assert_ne!(username_hash("alice.42"), username_hash("bob.99"));
     }
 
     #[test]
@@ -427,7 +424,9 @@ mod tests {
         let padded = pad_profile_name("Alice", Some("Smith"));
         let encrypted = encrypt_profile_field(&padded, &profile_key).unwrap();
 
-        let name = helper.decrypt_profile_name(&encrypted, &profile_key).unwrap();
+        let name = helper
+            .decrypt_profile_name(&encrypted, &profile_key)
+            .unwrap();
         assert!(name.contains("Alice"));
         assert!(name.contains("Smith"));
     }
@@ -440,7 +439,9 @@ mod tests {
         let padded = pad_profile_name("Bob", None);
         let encrypted = encrypt_profile_field(&padded, &profile_key).unwrap();
 
-        let name = helper.decrypt_profile_name(&encrypted, &profile_key).unwrap();
+        let name = helper
+            .decrypt_profile_name(&encrypted, &profile_key)
+            .unwrap();
         assert_eq!(name, "Bob");
     }
 }

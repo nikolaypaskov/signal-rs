@@ -23,7 +23,11 @@ pub async fn execute(args: SendPollCreateArgs) -> Result<()> {
 
     use signal_rs_manager::manager::SignalManager;
 
-    let recipients: Vec<_> = args.recipient.iter().map(|s| super::parse_recipient(s)).collect();
+    let recipients: Vec<_> = args
+        .recipient
+        .iter()
+        .map(|s| super::parse_recipient(s))
+        .collect();
 
     if recipients.is_empty() && args.group_id.is_none() {
         return Err(color_eyre::eyre::eyre!(
@@ -32,7 +36,9 @@ pub async fn execute(args: SendPollCreateArgs) -> Result<()> {
     }
 
     if args.option.len() < 2 {
-        return Err(color_eyre::eyre::eyre!("a poll requires at least 2 options"));
+        return Err(color_eyre::eyre::eyre!(
+            "a poll requires at least 2 options"
+        ));
     }
 
     let result = manager

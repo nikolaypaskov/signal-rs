@@ -7,9 +7,9 @@
 pub mod expiration;
 pub mod pre_key_refresh;
 pub mod profile_download;
+pub mod recipient_update;
 pub mod scheduler;
 pub mod storage_sync;
-pub mod recipient_update;
 
 use crate::error::Result;
 

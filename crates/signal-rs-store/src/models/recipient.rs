@@ -139,20 +139,22 @@ impl Recipient {
     pub fn display_name(&self) -> String {
         // Try profile name first.
         if let Some(ref given) = self.profile_given_name
-            && !given.is_empty() {
-                return match &self.profile_family_name {
-                    Some(family) if !family.is_empty() => format!("{given} {family}"),
-                    _ => given.clone(),
-                };
-            }
+            && !given.is_empty()
+        {
+            return match &self.profile_family_name {
+                Some(family) if !family.is_empty() => format!("{given} {family}"),
+                _ => given.clone(),
+            };
+        }
         // Try contact name.
         if let Some(ref given) = self.given_name
-            && !given.is_empty() {
-                return match &self.family_name {
-                    Some(family) if !family.is_empty() => format!("{given} {family}"),
-                    _ => given.clone(),
-                };
-            }
+            && !given.is_empty()
+        {
+            return match &self.family_name {
+                Some(family) if !family.is_empty() => format!("{given} {family}"),
+                _ => given.clone(),
+            };
+        }
         // Try number.
         if let Some(ref number) = self.number {
             return number.clone();

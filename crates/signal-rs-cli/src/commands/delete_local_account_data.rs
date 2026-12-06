@@ -1,6 +1,6 @@
 use color_eyre::Result;
 
-use super::{data_dir, GlobalOpts};
+use super::{GlobalOpts, data_dir};
 
 #[derive(clap::Args)]
 pub struct DeleteLocalAccountDataArgs {
