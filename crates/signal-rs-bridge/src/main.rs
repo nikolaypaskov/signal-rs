@@ -159,7 +159,7 @@ async fn run(cli: Cli) -> Result<()> {
                 }
             };
 
-            let messages = match manager.process_incoming_ws_request(&ws, request).await {
+            let messages = match manager.process_incoming_ws_request(request).await {
                 Ok(msgs) => msgs,
                 Err(e) => {
                     warn!("error processing message: {e}");

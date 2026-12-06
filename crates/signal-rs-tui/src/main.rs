@@ -378,7 +378,7 @@ async fn receiver_loop(
                 request = ws.receive_request() => {
                     match request {
                         Ok(req) => {
-                            match manager.process_incoming_ws_request(&ws, req).await {
+                            match manager.process_incoming_ws_request(req).await {
                                 Ok(messages) => {
                                     for msg in messages {
                                         let conversation_partner = msg.sender.as_ref()

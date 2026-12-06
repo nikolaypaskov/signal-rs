@@ -80,9 +80,9 @@ pub struct WebSocketResponseMessage {
 }
 
 /// A request received from the server (server-push).
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct WebSocketIncomingRequest {
-    /// The request ID (used for sending acknowledgment).
+    /// The request ID.
     pub id: u64,
     /// The HTTP verb.
     pub verb: String,
@@ -92,6 +92,56 @@ pub struct WebSocketIncomingRequest {
     pub body: Option<Vec<u8>>,
     /// Request headers.
     pub headers: Vec<String>,
+    /// The acknowledgement the server waits for. Send it once the request
+    /// has been handled (for a message: stored).
+    pub ack: Acknowledgement,
+}
+
+/// The acknowledgement owed for one request from the server.
+///
+/// [`Acknowledgement::send`] answers the request. Dropping it unanswered
+/// sends nothing, so the server delivers the request again later: what a
+/// consumer that failed to handle it wants. An acknowledgement for a
+/// connection that has since been replaced is not sent either; the server
+/// delivers the request again on the new one.
+#[derive(Debug)]
+#[must_use = "an unacknowledged request is delivered again"]
+pub struct Acknowledgement {
+    id: u64,
+    connection: u64,
+    write_tx: mpsc::Sender<Outgoing>,
+}
+
+impl Acknowledgement {
+    /// Answer the request with `status` (200 when it was handled).
+    pub async fn send(self, status: u32) -> Result<()> {
+        let msg = WebSocketMessage {
+            r#type: Some(web_socket_message::Type::Response as i32),
+            request: None,
+            response: Some(ProtoResponse {
+                id: Some(self.id),
+                status: Some(status),
+                message: Some("OK".to_string()),
+                headers: Vec::new(),
+                body: None,
+            }),
+        };
+        self.write_tx
+            .send(Outgoing {
+                frame: msg.encode_to_vec(),
+                connection: Some(self.connection),
+            })
+            .await
+            .map_err(|_| ServiceError::WebSocket("connection closed".into()))
+    }
+}
+
+/// A frame for the background task to write.
+#[derive(Debug)]
+struct Outgoing {
+    frame: Vec<u8>,
+    /// Only on this connection (an acknowledgement); `None` for any.
+    connection: Option<u64>,
 }
 
 /// The state of a WebSocket connection.
@@ -186,7 +236,7 @@ impl Drop for PendingGuard<'_> {
 /// does not stall keepalives.
 pub struct SignalWebSocket {
     /// Channel for sending outgoing frames.
-    write_tx: mpsc::Sender<Vec<u8>>,
+    write_tx: mpsc::Sender<Outgoing>,
     /// Pending request/response correlation map.
     pending: PendingMap,
     /// Channel for receiving server-push requests.
@@ -294,7 +344,7 @@ impl SignalWebSocket {
         let ws_stream = connect_once(request, &tls).await?;
         debug!("WebSocket connected");
 
-        let (write_tx, write_rx) = mpsc::channel::<Vec<u8>>(64);
+        let (write_tx, write_rx) = mpsc::channel::<Outgoing>(64);
         let (incoming_tx, incoming_rx) = mpsc::unbounded_channel();
         let pending: PendingMap = Arc::new(StdMutex::new(HashMap::new()));
         let (state_tx, state_rx) = watch::channel(WebSocketState::Connected);
@@ -302,6 +352,8 @@ impl SignalWebSocket {
         let end = Arc::new(StdMutex::new(None));
 
         let driver = Driver {
+            connection: 0,
+            acks: write_tx.clone(),
             url,
             credentials: credentials.cloned(),
             tls,
@@ -371,7 +423,10 @@ impl SignalWebSocket {
             response: None,
         };
         self.write_tx
-            .send(msg.encode_to_vec())
+            .send(Outgoing {
+                frame: msg.encode_to_vec(),
+                connection: None,
+            })
             .await
             .map_err(|_| self.end_error())?;
 
@@ -393,25 +448,6 @@ impl SignalWebSocket {
     pub async fn receive_request(&self) -> Result<WebSocketIncomingRequest> {
         let mut rx = self.incoming_rx.lock().await;
         rx.recv().await.ok_or_else(|| self.end_error())
-    }
-
-    /// Send a response to a server-push request (acknowledgment).
-    pub async fn send_response(&self, request_id: u64, status: u32) -> Result<()> {
-        let msg = WebSocketMessage {
-            r#type: Some(web_socket_message::Type::Response as i32),
-            request: None,
-            response: Some(ProtoResponse {
-                id: Some(request_id),
-                status: Some(status),
-                message: Some("OK".to_string()),
-                headers: Vec::new(),
-                body: None,
-            }),
-        };
-        self.write_tx
-            .send(msg.encode_to_vec())
-            .await
-            .map_err(|_| self.end_error())
     }
 
     /// Close the connection: send a close frame, stop reconnecting, and
@@ -440,10 +476,14 @@ enum Disconnect {
 
 /// The background task: owns the connection and reconnects it.
 struct Driver {
+    /// Counts connections, so acknowledgements stay on theirs.
+    connection: u64,
+    /// For the acknowledgements handed out with requests.
+    acks: mpsc::Sender<Outgoing>,
     url: String,
     credentials: Option<ServiceCredentials>,
     tls: Arc<rustls::ClientConfig>,
-    write_rx: mpsc::Receiver<Vec<u8>>,
+    write_rx: mpsc::Receiver<Outgoing>,
     incoming_tx: mpsc::UnboundedSender<WebSocketIncomingRequest>,
     pending: PendingMap,
     state: watch::Sender<WebSocketState>,
@@ -490,6 +530,7 @@ impl Driver {
             match self.reconnect().await {
                 Ok(ws) => {
                     info!("WebSocket reconnected");
+                    self.connection += 1;
                     (write, read) = ws.split();
                 }
                 Err(end) => return self.finish(end),
@@ -599,14 +640,17 @@ impl Driver {
                     }
                 },
 
-                data = self.write_rx.recv() => match data {
-                    Some(data) => {
-                        if let Err(e) = write.send(WsMessage::Binary(data)).await {
+                outgoing = self.write_rx.recv() => match outgoing {
+                    Some(Outgoing { connection: Some(c), .. }) if c != self.connection => {
+                        debug!("acknowledgement for a replaced connection not sent");
+                    }
+                    Some(Outgoing { frame, .. }) => {
+                        if let Err(e) = write.send(WsMessage::Binary(frame)).await {
                             warn!("WebSocket write error: {e}");
                             return Disconnect::Lost;
                         }
                     }
-                    // The owner is gone.
+                    // Not while the task holds a sender itself.
                     None => return Disconnect::Closing,
                 },
 
@@ -669,12 +713,18 @@ impl Driver {
                         body_len = request.body.as_ref().map(|b| b.len()).unwrap_or(0),
                         "WS incoming server-push request"
                     );
+                    let id = request.id.unwrap_or(0);
                     let incoming = WebSocketIncomingRequest {
-                        id: request.id.unwrap_or(0),
+                        id,
                         verb: request.verb.unwrap_or_default(),
                         path: request.path.unwrap_or_default(),
                         body: request.body,
                         headers: request.headers,
+                        ack: Acknowledgement {
+                            id,
+                            connection: self.connection,
+                            write_tx: self.acks.clone(),
+                        },
                     };
                     // Fails only once the owner is gone.
                     let _ = self.incoming_tx.send(incoming);

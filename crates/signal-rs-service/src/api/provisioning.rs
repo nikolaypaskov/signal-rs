@@ -140,7 +140,7 @@ impl ProvisioningApi {
         };
 
         // Acknowledge the request
-        ws.send_response(request.id, 200).await?;
+        request.ack.send(200).await?;
 
         debug!(uuid = %uuid, "received provisioning UUID");
 
@@ -168,7 +168,7 @@ impl ProvisioningApi {
         };
 
         // Acknowledge
-        ws.send_response(request.id, 200).await?;
+        request.ack.send(200).await?;
 
         // Decrypt
         let provision_message = cipher.decrypt(&envelope)?;

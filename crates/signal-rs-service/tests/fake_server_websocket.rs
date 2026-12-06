@@ -31,7 +31,7 @@ async fn requests_flow_both_ways() {
         ("PUT", "/api/v1/message")
     );
     assert_eq!(incoming.body.as_deref(), Some(&[1, 2, 3][..]));
-    client.send_response(incoming.id, 200).await.unwrap();
+    incoming.ack.send(200).await.unwrap();
     let ack = socket
         .response_to(id, Duration::from_secs(5))
         .await
