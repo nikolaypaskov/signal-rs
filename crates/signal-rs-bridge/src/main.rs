@@ -280,7 +280,7 @@ enum SessionMode {
     Fresh,
     /// Continue the most recent session in the working directory (--continue).
     Continue,
-    /// Resume a specific session by ID (--resume <id>).
+    /// Resume a specific session by ID (`--resume <id>`).
     Resume(String),
 }
 

@@ -73,7 +73,7 @@ impl ReceiveHelper {
 
     /// Process a batch of incoming messages and collect delivery receipts.
     ///
-    /// Like [`process_incoming`], but also returns a list of
+    /// Like [`Self::process_incoming`], but also returns a list of
     /// `PendingDeliveryReceipt` entries. The caller should send each
     /// delivery receipt back to the message sender.
     pub async fn process_incoming_with_receipts(

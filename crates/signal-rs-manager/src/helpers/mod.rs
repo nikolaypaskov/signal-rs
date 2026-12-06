@@ -1,7 +1,7 @@
 //! Helper modules — each encapsulates a domain of manager functionality.
 //!
 //! Helpers are stateless or lazily-initialized objects that implement the
-//! actual business logic. They are accessed through the [`Context`] struct.
+//! actual business logic. They are accessed through the [`Context`](crate::context::Context) struct.
 
 pub mod attachment;
 pub mod contact;

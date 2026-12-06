@@ -99,7 +99,7 @@ impl HttpClient {
 
     /// Perform an authenticated GET request against the storage/groups host.
     ///
-    /// Identical to [`get`] but uses `storage_url` as the base URL.
+    /// Identical to [`Self::get`] but uses `storage_url` as the base URL.
     /// Groups v2 API endpoints live on `storage.signal.org`.
     pub async fn get_from_storage(&self, path: &str) -> Result<Bytes> {
         let url = self.storage_path_url(path);
