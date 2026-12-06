@@ -4,6 +4,7 @@
 //! Uses the `identity` table and the `key_value` table for the local identity
 //! key pair and registration ID.
 
+use rusqlite::OptionalExtension;
 use signal_rs_protocol::{
     IdentityKey, IdentityKeyPair, ProtocolAddress, ProtocolError, TrustLevel,
 };
@@ -87,7 +88,8 @@ impl signal_rs_protocol::stores::IdentityKeyStore for Database {
                 [&address_str],
                 |row| row.get(0),
             )
-            .ok();
+            .optional()
+            .map_err(|e| ProtocolError::StorageError(format!("failed to load identity: {e}")))?;
 
         let replaced = match &existing {
             Some(existing_key) => existing_key.as_slice() != identity.serialize(),
@@ -134,7 +136,8 @@ impl signal_rs_protocol::stores::IdentityKeyStore for Database {
                 [&address_str],
                 |row| row.get(0),
             )
-            .ok();
+            .optional()
+            .map_err(|e| ProtocolError::StorageError(format!("failed to load identity: {e}")))?;
 
         match result {
             // No stored identity means we trust on first use (TOFU).
@@ -158,7 +161,8 @@ impl signal_rs_protocol::stores::IdentityKeyStore for Database {
                 [&address_str],
                 |row| row.get(0),
             )
-            .ok();
+            .optional()
+            .map_err(|e| ProtocolError::StorageError(format!("failed to load identity: {e}")))?;
 
         match result {
             None => Ok(None),
@@ -233,7 +237,7 @@ impl Database {
                 [address],
                 |row| row.get(0),
             )
-            .ok();
+            .optional()?;
         Ok(result.map(trust_level_from_i64))
     }
 

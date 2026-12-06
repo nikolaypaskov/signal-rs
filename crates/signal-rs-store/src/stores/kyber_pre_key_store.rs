@@ -2,6 +2,7 @@
 //!
 //! Implements [`signal_rs_protocol::KyberPreKeyStore`] for [`Database`].
 
+use rusqlite::OptionalExtension;
 use signal_rs_protocol::{KyberPreKeyId, KyberPreKeyRecord, ProtocolError};
 use tracing::debug;
 
@@ -81,7 +82,10 @@ impl signal_rs_protocol::stores::KyberPreKeyStore for Database {
                 rusqlite::params![ACCOUNT_ID_TYPE_ACI, id.0 as i64],
                 |row| row.get(0),
             )
-            .ok();
+            .optional()
+            .map_err(|e| {
+                ProtocolError::StorageError(format!("failed to look up kyber pre-key: {e}"))
+            })?;
 
         match is_last_resort {
             Some(1) => {
