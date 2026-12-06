@@ -4,6 +4,8 @@
 //! user-agent strings, and error handling.
 
 use bytes::Bytes;
+use rustls::pki_types::CertificateDer;
+use rustls::pki_types::pem::PemObject;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::time::Duration;
@@ -27,8 +29,7 @@ fn build_root_cert_store() -> rustls::RootCertStore {
     let mut roots = rustls::RootCertStore::empty();
 
     // Add Signal's self-signed root CA.
-    let mut reader = std::io::BufReader::new(super::websocket::SIGNAL_ROOT_CA_PEM);
-    for cert in rustls_pemfile::certs(&mut reader).flatten() {
+    for cert in CertificateDer::pem_slice_iter(super::websocket::SIGNAL_ROOT_CA_PEM).flatten() {
         roots.add(cert).ok();
     }
 

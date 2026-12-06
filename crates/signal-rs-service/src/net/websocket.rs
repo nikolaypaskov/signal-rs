@@ -17,6 +17,8 @@ use std::time::Duration;
 use futures::stream::{SplitSink, SplitStream};
 use futures::{SinkExt, StreamExt};
 use prost::Message;
+use rustls::pki_types::CertificateDer;
+use rustls::pki_types::pem::PemObject;
 use tokio::net::TcpStream;
 use tokio::sync::{Mutex, mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -189,8 +191,7 @@ fn make_tls_connector() -> tokio_tungstenite::Connector {
     let mut roots = rustls::RootCertStore::empty();
 
     // Add Signal's self-signed root CA.
-    let mut reader = std::io::BufReader::new(SIGNAL_ROOT_CA_PEM);
-    for cert in rustls_pemfile::certs(&mut reader).flatten() {
+    for cert in CertificateDer::pem_slice_iter(SIGNAL_ROOT_CA_PEM).flatten() {
         roots.add(cert).ok();
     }
 
@@ -708,5 +709,17 @@ impl SignalWebSocket {
                 debug!("received unknown WebSocket message type");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signal_root_ca_parses_as_one_certificate() {
+        let certs: Vec<_> = CertificateDer::pem_slice_iter(SIGNAL_ROOT_CA_PEM).collect();
+        assert_eq!(certs.len(), 1);
+        assert!(certs[0].is_ok());
     }
 }

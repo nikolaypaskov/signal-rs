@@ -105,7 +105,6 @@ snow = "0.9"
 # signal-rs-service installs aws-lc-rs as the crypto provider (net/tls.rs).
 rustls = { version = "0.23", features = ["aws_lc_rs"] }
 rustls-native-certs = "0.8"
-rustls-pemfile = "2"
 
 # libsignal (official Signal Protocol implementation)
 libsignal-protocol = { git = "https://github.com/signalapp/libsignal", tag = "v0.87.4" }
