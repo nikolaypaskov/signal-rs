@@ -5,8 +5,8 @@ pub struct GetAttachmentArgs {
     #[arg(long, help = "Attachment ID (CDN key)")]
     pub id: String,
 
-    #[arg(short, long, help = "Output file path")]
-    pub output: Option<String>,
+    #[arg(short, long, help = "File to save the attachment to")]
+    pub file: Option<String>,
 
     #[arg(long, help = "Attachment encryption key (hex-encoded)")]
     pub key: Option<String>,
@@ -16,7 +16,7 @@ pub async fn execute(args: GetAttachmentArgs) -> Result<()> {
     let _manager = super::load_manager(None, None, None)?;
 
     let output_path = args
-        .output
+        .file
         .unwrap_or_else(|| format!("attachment-{}", args.id));
 
     eprintln!("Downloading attachment {} to {}...", args.id, output_path);

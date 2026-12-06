@@ -8,15 +8,15 @@ pub struct GetStickerArgs {
     #[arg(long, help = "Sticker ID within the pack")]
     pub sticker_id: u32,
 
-    #[arg(short, long, help = "Output file path")]
-    pub output: Option<String>,
+    #[arg(short, long, help = "File to save the sticker to")]
+    pub file: Option<String>,
 }
 
 pub async fn execute(args: GetStickerArgs) -> Result<()> {
     let _manager = super::load_manager(None, None, None)?;
 
     let output_path = args
-        .output
+        .file
         .unwrap_or_else(|| format!("sticker-{}-{}.webp", args.pack_id, args.sticker_id));
 
     eprintln!(

@@ -8,8 +8,8 @@ pub struct GetAvatarArgs {
     #[arg(short, long, help = "Group ID (hex-encoded)")]
     pub group_id: Option<String>,
 
-    #[arg(short, long, help = "Output file path")]
-    pub output: Option<String>,
+    #[arg(short, long, help = "File to save the avatar to")]
+    pub file: Option<String>,
 }
 
 pub async fn execute(args: GetAvatarArgs) -> Result<()> {
@@ -19,7 +19,7 @@ pub async fn execute(args: GetAvatarArgs) -> Result<()> {
         return Err(color_eyre::eyre::eyre!("specify --recipient or --group-id"));
     }
 
-    let output_path = args.output.unwrap_or_else(|| "avatar.jpg".to_string());
+    let output_path = args.file.unwrap_or_else(|| "avatar.jpg".to_string());
 
     if let Some(ref recipient) = args.recipient {
         eprintln!("Downloading avatar for {recipient} to {output_path}...");
