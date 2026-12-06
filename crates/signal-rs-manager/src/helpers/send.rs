@@ -579,22 +579,21 @@ fn fetch_url_with_timeout(
         return Err(format!("HTTP {}", response.status()));
     }
 
-    // Limit the body to 256 KB to avoid downloading huge pages
-    let body = response
+    // Keep at most 256 KB of the page for parsing. (The whole body is still
+    // downloaded first.)
+    let mut body = response
         .text()
         .map_err(|e| format!("failed to read response body: {e}"))?;
-
-    if body.len() > 256 * 1024 {
-        Ok(body[..256 * 1024].to_string())
-    } else {
-        Ok(body)
-    }
+    body.truncate(crate::text::floor_char_boundary(&body, 256 * 1024));
+    Ok(body)
 }
 
 /// Extract the content of an OpenGraph (or other) meta tag from HTML.
 fn extract_meta_content(html: &str, property: &str) -> Option<String> {
-    let lower = html.to_lowercase();
-    let property_lower = property.to_lowercase();
+    // ASCII lowercasing keeps every byte offset valid in `html`; full
+    // Unicode lowercasing can change lengths. The patterns are all ASCII.
+    let lower = html.to_ascii_lowercase();
+    let property_lower = property.to_ascii_lowercase();
 
     // Try property="..." first (OpenGraph style), then name="..."
     let patterns = [
@@ -605,8 +604,8 @@ fn extract_meta_content(html: &str, property: &str) -> Option<String> {
     for pattern in &patterns {
         if let Some(meta_pos) = lower.find(pattern.as_str()) {
             // Search for content="..." near this meta tag
-            let search_start = meta_pos.saturating_sub(200);
-            let search_end = (meta_pos + 300).min(lower.len());
+            let search_start = crate::text::floor_char_boundary(html, meta_pos.saturating_sub(200));
+            let search_end = crate::text::floor_char_boundary(html, meta_pos + 300);
             let region = &html[search_start..search_end];
             let region_lower = &lower[search_start..search_end];
 
@@ -627,7 +626,8 @@ fn extract_meta_content(html: &str, property: &str) -> Option<String> {
 
 /// Extract the `<title>...</title>` content from HTML.
 fn extract_html_title(html: &str) -> Option<String> {
-    let lower = html.to_lowercase();
+    // ASCII lowercasing keeps every byte offset valid in `html`.
+    let lower = html.to_ascii_lowercase();
     let start = lower.find("<title")? + "<title".len();
     let tag_close = lower[start..].find('>')? + start + 1;
     let end = lower[tag_close..].find("</title>")? + tag_close;
@@ -667,4 +667,82 @@ fn get_self_address(db: &Database) -> Result<ProtocolAddress> {
         ServiceId::aci(uuid),
         DeviceId(device_id),
     ))
+}
+
+#[cfg(test)]
+mod link_preview_text_tests {
+    //! Link previews parse pages from arbitrary websites; no offset may land
+    //! inside a multi-byte character.
+
+    use super::*;
+
+    #[test]
+    fn meta_content_survives_multibyte_text_around_the_tag() {
+        let tag = r#"<meta property="og:title" content="Заглавие 🙂">"#;
+        // Shift the text by 0 to 3 bytes so that the 200-byte look-back and
+        // the 300-byte look-ahead land inside a character at least once.
+        for filler in ["Ж", "🙂"] {
+            for shift in 0..4 {
+                let html = format!(
+                    "{}{}{tag}{}",
+                    "a".repeat(shift),
+                    filler.repeat(200),
+                    filler.repeat(200)
+                );
+                assert_eq!(
+                    extract_meta_content(&html, "og:title").as_deref(),
+                    Some("Заглавие 🙂"),
+                    "{filler} shifted by {shift}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn offsets_survive_lowercasing_that_changes_length() {
+        // "İ" is two bytes and lowercases to three.
+        let html = format!(
+            r#"{}<title>Заглавие</title><meta name="description" content="Описание">"#,
+            "İ".repeat(100)
+        );
+        assert_eq!(extract_html_title(&html).as_deref(), Some("Заглавие"));
+        assert_eq!(
+            extract_meta_content(&html, "description").as_deref(),
+            Some("Описание")
+        );
+    }
+
+    #[test]
+    fn fetched_pages_are_capped_at_a_character_boundary() {
+        use std::io::{Read, Write};
+
+        // 1 + 2 × 150,000 bytes: byte 262,144 is inside a character.
+        let page = format!("a{}", "Ж".repeat(150_000));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let server = {
+            let page = page.clone();
+            std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                let mut byte = [0u8; 1];
+                while !request.ends_with(b"\r\n\r\n") {
+                    stream.read_exact(&mut byte).unwrap();
+                    request.push(byte[0]);
+                }
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\n\
+                     content-length: {}\r\nconnection: close\r\n\r\n",
+                    page.len()
+                );
+                stream.write_all(head.as_bytes()).unwrap();
+                stream.write_all(page.as_bytes()).unwrap();
+            })
+        };
+
+        let body = fetch_url_with_timeout(&url, std::time::Duration::from_secs(10)).unwrap();
+        server.join().unwrap();
+        assert_eq!(body.len(), 256 * 1024 - 1);
+        assert!(page.starts_with(&body));
+    }
 }
